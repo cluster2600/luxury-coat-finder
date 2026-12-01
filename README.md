@@ -115,11 +115,28 @@ npm run check   # typecheck + tests + build
 ## Deployment
 
 ```bash
-npm run db:migrate                      # apply new D1 migrations (remote)
-npx wrangler secret put ADMIN_TOKEN     # once
-npx wrangler secret put ALERT_WEBHOOK_URL   # optional, e.g. https://ntfy.sh/<private-topic>
-npm run deploy                          # vite build + wrangler deploy
+npm run db:migrate   # apply new D1 migrations (remote)
+npm run deploy       # vite build + wrangler deploy
 ```
+
+### Secrets
+
+Secrets live in the account's Cloudflare **Secrets Store** (`default_secrets_store`) and are bound in `wrangler.toml` under `[[secrets_store_secrets]]`. The Worker reads them with `await env.<BINDING>.get()`.
+
+| Secret name | Binding | Purpose |
+|---|---|---|
+| `lcf_admin_token` | `ADMIN_TOKEN_STORE` | Owner bearer token for `/api/me` and `/api/scrape` |
+| `lcf_alert_webhook_url` | `ALERT_WEBHOOK_STORE` | Optional ntfy-compatible alert URL (binding commented out until the secret exists) |
+
+Create or rotate one with the `cf` CLI (the body is a JSON array):
+
+```bash
+cf secrets-store stores list
+cf secrets-store secrets create <store-id> --body '[{"name":"lcf_alert_webhook_url","value":"https://ntfy.sh/<private-topic>","scopes":["workers"]}]'
+cf secrets-store secrets list --store-id <store-id>
+```
+
+Secrets Store values are write-only: Cloudflare will not show them again, so keep the owner token in a password manager. In local dev, `ADMIN_TOKEN` / `ALERT_WEBHOOK_URL` in `.dev.vars` are used instead.
 
 After a deploy that changes the parsers, run maintenance once to re-parse stored listings and backfill detail reads:
 

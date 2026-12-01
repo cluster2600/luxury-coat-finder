@@ -14,11 +14,30 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * Guards owner-only endpoints with `Authorization: Bearer <ADMIN_TOKEN>`.
+ * Reads a secret from its Secrets Store binding, falling back to a plain
+ * Worker secret / .dev.vars value. Returns undefined when neither is set.
+ */
+export async function readSecret(
+  store: Env['ADMIN_TOKEN_STORE'],
+  plain: string | undefined,
+): Promise<string | undefined> {
+  if (store) {
+    try {
+      const value = await store.get();
+      if (value) return value;
+    } catch (error) {
+      console.error('Secrets Store read failed:', error);
+    }
+  }
+  return plain || undefined;
+}
+
+/**
+ * Guards owner-only endpoints with `Authorization: Bearer <owner token>`.
  * Fails closed: if the secret is not configured, nobody gets in.
  */
 export async function requireOwner(c: Context<{ Bindings: Env }>, next: Next) {
-  const expected = c.env.ADMIN_TOKEN;
+  const expected = await readSecret(c.env.ADMIN_TOKEN_STORE, c.env.ADMIN_TOKEN);
   if (!expected) {
     return c.json({ data: null, error: 'Owner token not configured on the server' }, 503);
   }

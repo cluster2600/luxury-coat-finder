@@ -63,9 +63,20 @@ crons = ["0 */6 * * *"]  # Every 6 hours
 ENVIRONMENT = "production"
 LOG_LEVEL = "info"
 MAX_CONCURRENT_SCRAPERS = "3"
-# Secrets (set with `npx wrangler secret put <NAME>`, never committed):
-#   ADMIN_TOKEN        bearer token for /api/me and /api/scrape
-#   ALERT_WEBHOOK_URL  optional, ntfy-compatible URL that receives alerts
+
+# Secrets live in the account's Cloudflare Secrets Store (default_secrets_store).
+# Owner bearer token for /api/me and /api/scrape.
+[[secrets_store_secrets]]
+binding = "ADMIN_TOKEN_STORE"
+store_id = "786afc6b3adb482ab24681b14eb1deff"
+secret_name = "lcf_admin_token"
+
+# Optional alert webhook: create secret `lcf_alert_webhook_url` in the same store
+# (ntfy-compatible URL), then uncomment and redeploy.
+# [[secrets_store_secrets]]
+# binding = "ALERT_WEBHOOK_STORE"
+# store_id = "786afc6b3adb482ab24681b14eb1deff"
+# secret_name = "lcf_alert_webhook_url"
 SCRAPE_TIMEOUT_MS = "120000"
 
 # Observability

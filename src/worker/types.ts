@@ -31,11 +31,20 @@ export interface Env {
   MAX_CONCURRENT_SCRAPERS: string;
   SCRAPE_TIMEOUT_MS: string;
 
-  // Secrets (wrangler secret put)
-  /** Bearer token for private endpoints (/api/me, /api/scrape). Unset = private endpoints disabled. */
+  // Secrets Store bindings (production). Values are read with `await binding.get()`.
+  /** Owner bearer token for /api/me and /api/scrape (secret `lcf_admin_token`). */
+  ADMIN_TOKEN_STORE?: SecretsStoreBinding;
+  /** Optional ntfy-compatible alert webhook URL (secret `lcf_alert_webhook_url`). */
+  ALERT_WEBHOOK_STORE?: SecretsStoreBinding;
+
+  // Plain secrets: fallback for local dev (.dev.vars) or `wrangler secret put`.
   ADMIN_TOKEN?: string;
-  /** Optional ntfy-compatible webhook for alerts (POST, text body). */
   ALERT_WEBHOOK_URL?: string;
+}
+
+/** A Secrets Store secret bound to the Worker. */
+export interface SecretsStoreBinding {
+  get(): Promise<string>;
 }
 
 /** Raw user_preferences row (single owner, user_id = 'me'). */

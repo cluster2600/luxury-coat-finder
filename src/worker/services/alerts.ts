@@ -1,6 +1,7 @@
 import type { Env, Preferences } from '../types';
 import { formatPrice } from '../utils/format';
 import { sizeIncludes } from '../utils/parse';
+import { readSecret } from '../utils/auth';
 import { getPreferences, OWNER_ID } from './preferences';
 
 export type AlertKind = 'new_match' | 'price_drop' | 'sold';
@@ -53,7 +54,7 @@ export function matchesPreferences(row: ProductRow, prefs: Preferences): boolean
  * configured. Returns true when a new alert was created.
  */
 export async function createAlert(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL'>,
+  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE'>,
   kind: AlertKind,
   row: Pick<ProductRow, 'id' | 'title' | 'url'>,
   message: string,
@@ -67,14 +68,15 @@ export async function createAlert(
   `).bind(id, OWNER_ID, kind, row.id, message, dedupeKey, new Date().toISOString()).run();
   if (!result.meta.changes) return false;
 
-  if (notify && env.ALERT_WEBHOOK_URL) {
+  const webhookUrl = notify ? await readSecret(env.ALERT_WEBHOOK_STORE, env.ALERT_WEBHOOK_URL) : undefined;
+  if (webhookUrl) {
     try {
       const titles: Record<AlertKind, string> = {
         new_match: 'New coat match',
         price_drop: 'Price drop',
         sold: 'Saved coat sold',
       };
-      const response = await fetch(env.ALERT_WEBHOOK_URL, {
+      const response = await fetch(webhookUrl, {
         method: 'POST',
         headers: { Title: titles[kind], Click: row.url, Tags: 'coat', 'Content-Type': 'text/plain; charset=utf-8' },
         body: `${message}\n${row.url}`,
@@ -93,7 +95,7 @@ export async function createAlert(
 
 /** Called after a product's detail page has been read. */
 export async function evaluateProductAlerts(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL'>,
+  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE'>,
   productId: string,
   previousPriceChfCents: number | null,
   wasSold: boolean,
