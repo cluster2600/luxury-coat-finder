@@ -700,7 +700,9 @@ export async function enrichProduct(
   const rates = options.rates ?? await getRatesToChf(env);
   const { text, html } = page;
   const platformId = product.platform_id;
-  const heading = cleanText(extractTag(html, 'h1'));
+  // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
+  const h1 = cleanText(extractTag(html, 'h1'));
+  const heading = h1 && !/^(?:(?:men'?s|women'?s)\s+)?(?:coats?|jackets?|outerwear|clothing)(?:\s+for\s+(?:men|women))?$/i.test(h1) ? h1 : '';
   const title = heading || product.title;
   const facts = await extractListingFacts(env, title, text);
 

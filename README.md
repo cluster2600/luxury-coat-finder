@@ -88,7 +88,7 @@ luxury-coat-finder/
 
 ## Getting started
 
-Prerequisites: Node.js 20+, a Cloudflare account, `npx wrangler login`.
+Prerequisites: Node.js 22.12+ (required by Wrangler 4), a Cloudflare account, `npx wrangler login`.
 
 ```bash
 npm install
