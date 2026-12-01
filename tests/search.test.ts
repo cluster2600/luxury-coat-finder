@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { buildSearchQuery, calculateScores, sortProducts } from '../src/worker/utils/search';
+import { isBlockedPage } from '../src/worker/services/scraper';
+
+describe('isBlockedPage', () => {
+  it('detects rate-limit and bot-check pages', () => {
+    expect(isBlockedPage('You are rate limited\nPlease try again later.')).toBe(true);
+    expect(isBlockedPage(`Just a moment...\n${'x '.repeat(400)}`)).toBe(true);
+  });
+
+  it('accepts real listing pages', () => {
+    const listing = `Max Mara cashmere coat\nSize: IT 52\nComposition: 100% cashmere\n${'Description text. '.repeat(40)}`;
+    expect(isBlockedPage(listing)).toBe(false);
+  });
+});
 
 const filters = { materials: ['cashmere', 'alpaca'], targetSizeEu: '52', minLengthCm: 120 };
 

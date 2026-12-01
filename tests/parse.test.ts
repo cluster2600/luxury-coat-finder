@@ -92,6 +92,8 @@ describe('classifyCoat', () => {
     ['Wool blazer', false],
     ['Leather jacket', false],
     ['Coat with detachable scarf', true],
+    ['Calvin Klein Navy Wool Cashmere Sport Coat Blazer 42R', false],
+    ['Brioni sportcoat', false],
     ['Jos A Bank Reserve Men', null],
   ])('%s → %s', (title, expected) => {
     expect(classifyCoat(title)).toBe(expected);

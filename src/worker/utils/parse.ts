@@ -201,6 +201,8 @@ const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|keychain|key ?ring|scar
  */
 export function classifyCoat(title: string): boolean | null {
   if (!title) return null;
+  // "Sport coat" and "suit coat" are tailored jackets, not overcoats.
+  if (/sport[\s-]*coat|suit[\s-]*coat|coatigan|coat[\s-]*hanger/iu.test(title) && !/overcoat|topcoat/iu.test(title)) return false;
   if (COAT_WORDS.test(title)) return true;
   if (NOT_COAT_WORDS.test(title) || /(?<![\p{L}])jackets?(?![\p{L}])/iu.test(title)) return false;
   return null;

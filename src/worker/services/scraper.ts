@@ -610,6 +610,21 @@ interface DetailPage {
   html: string;
 }
 
+/** The platform served a rate-limit / bot-check page instead of the listing. */
+export class BlockedError extends Error {}
+
+const BLOCK_PATTERN = /you are rate limited|too many requests|access denied|verify (?:that )?you are (?:a )?human|are you a robot|captcha|just a moment\.\.\.|unusual traffic|request blocked|attention required/i;
+
+/** Short pages that look like a block notice are never treated as listing content. */
+export function isBlockedPage(text: string): boolean {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  return compact.length < 300 || (compact.length < 3000 && BLOCK_PATTERN.test(compact));
+}
+
+/** After a block, leave the platform alone for this long. */
+const BLOCK_BACKOFF_SECONDS = 2 * 3600;
+const blockKey = (platformId: string) => `blocked:${platformId}`;
+
 async function fetchDetailPage(env: Env, url: string): Promise<DetailPage> {
   const response = await env.BROWSER.quickAction('scrape', {
     browser: 'kitesurf',
@@ -627,6 +642,7 @@ async function fetchDetailPage(env: Env, url: string): Promise<DetailPage> {
   const payload = await response.json<BrowserScrapeResponse>();
   const body = payload.result?.[0]?.results?.[0];
   if (!body?.text) throw new Error('Browser returned no detail-page text');
+  if (isBlockedPage(body.text)) throw new BlockedError(body.text.slice(0, 120).replace(/\s+/g, ' '));
   // Recommendations below the listing are not facts about this product.
   const text = body.text.split(/\n(?:You may also like|Similar items|Shop and sell safely|More from this seller|Member's items)/i)[0];
   return { text, html: body.html || '' };
@@ -658,14 +674,26 @@ export async function enrichProduct(
   if (!product) return;
   const now = new Date().toISOString();
 
+  // A platform that blocked us recently is skipped; the listing stays
+  // un-enriched and maintenance queues it again later.
+  if (await env.CACHE.get(blockKey(product.platform_id))) {
+    if (options.throwOnFailure) throw new BlockedError(`${product.platform_id} is rate limiting us; try again later`);
+    return;
+  }
+
   let page: DetailPage;
   try {
     page = await fetchDetailPage(env, product.url);
   } catch (error) {
-    // Mark as attempted so a broken page is not re-queued every run.
-    await env.DB.prepare('UPDATE products SET enriched_at = ? WHERE id = ?').bind(now, productId).run();
+    if (error instanceof BlockedError) {
+      await env.CACHE.put(blockKey(product.platform_id), now, { expirationTtl: BLOCK_BACKOFF_SECONDS });
+      console.warn(`Blocked by ${product.platform_id} on ${productId}: ${error.message}`);
+    } else {
+      // Mark as attempted so a broken page is not re-queued every run.
+      await env.DB.prepare('UPDATE products SET enriched_at = ? WHERE id = ?').bind(now, productId).run();
+      console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
+    }
     if (options.throwOnFailure) throw error;
-    console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
     return;
   }
 
@@ -732,8 +760,9 @@ export async function enrichProduct(
   setIfText(updates, 'seller_location', labeledValue(text, 'Location')?.split(', from the seller')[0]);
 
   // Availability
+  // The AI's "sold" only counts when the page actually talks about availability.
   const unavailable = /(?:^|\n)\s*Removed!|\bSold at\b|\bno longer available\b|\bVariant sold out or unavailable\b|\bSold out\b|\bThis item (?:is|has been) sold\b/i.test(text)
-    || facts?.sold === true;
+    || (facts?.sold === true && /\b(?:sold|reserved|unavailable|removed|verkauft|vendu|venduto)\b/i.test(text));
   updates.is_sold = unavailable ? 1 : 0;
   updates.is_active = unavailable ? 0 : 1;
 
