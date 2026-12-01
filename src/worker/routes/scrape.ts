@@ -5,6 +5,7 @@ import type { Env, ScrapeJobRow, ScrapeQueueMessage } from '../types';
 import { productIdFromUrl } from '../services/scraper';
 import { runMaintenance } from '../services/maintenance';
 import { requireOwner } from '../utils/auth';
+import { cutFromVisual, visualCheck } from '../services/visual-check';
 
 export const scrapeRoute = new Hono<{ Bindings: Env }>();
 
@@ -145,6 +146,27 @@ scrapeRoute.post('/detail', zValidator('json', z.object({
     priority: 8,
   });
   return c.json({ data: { jobId, productId }, error: null }, 202);
+});
+
+// Dry-run the photo check on one listing (nothing is saved).
+scrapeRoute.post('/visual-check/:id', async (c) => {
+  const row = await c.env.DB.prepare('SELECT id, title, image_urls, thumbnail_url, length_cm, cut FROM products WHERE id = ?')
+    .bind(c.req.param('id'))
+    .first<{ id: string; title: string; image_urls: string | null; thumbnail_url: string | null; length_cm: number | null; cut: string | null }>();
+  if (!row) return c.json({ data: null, error: 'Product not found' }, 404);
+  let images: string[] = [];
+  try {
+    images = JSON.parse(row.image_urls || '[]');
+  } catch {
+    images = [];
+  }
+  if (images.length === 0 && row.thumbnail_url) images = [row.thumbnail_url];
+  const started = Date.now();
+  const facts = await visualCheck(c.env, images, row.title);
+  return c.json({
+    data: { id: row.id, title: row.title, measuredLengthCm: row.length_cm, storedCut: row.cut, images: images.slice(0, 2), facts, cut: cutFromVisual(facts), ms: Date.now() - started },
+    error: null,
+  });
 });
 
 // Run housekeeping now (also runs with every cron).

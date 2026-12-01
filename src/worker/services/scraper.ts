@@ -21,6 +21,7 @@ import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateProductAlerts } from './alerts';
+import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
 
 interface ScrapedProduct {
   externalId: string;
@@ -89,6 +90,10 @@ export function productIdFromUrl(platformId: string, productUrl: string): string
 export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env): Promise<void> {
   if (message.kind === 'enrich' && message.productId) {
     await enrichProduct(env, message.productId);
+    return;
+  }
+  if (message.kind === 'visual' && message.productId) {
+    await applyVisualCheck(env, message.productId);
     return;
   }
 
@@ -700,6 +705,14 @@ interface ProductForEnrichment {
   external_id: string;
   price_chf_cents: number | null;
   is_sold: number;
+  is_coat: number | null;
+  gender: string | null;
+  cut: string | null;
+  length_cm: number | null;
+  is_black: number;
+  color_primary: string | null;
+  image_urls: string | null;
+  thumbnail_url: string | null;
 }
 
 /**
@@ -712,7 +725,8 @@ export async function enrichProduct(
   productId: string,
   options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
 ): Promise<void> {
-  const product = await env.DB.prepare('SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold FROM products WHERE id = ?')
+  const product = await env.DB.prepare(`SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold,
+      is_coat, gender, cut, length_cm, is_black, color_primary, image_urls, thumbnail_url FROM products WHERE id = ?`)
     .bind(productId)
     .first<ProductForEnrichment>();
   if (!product) return;
@@ -859,12 +873,47 @@ export async function enrichProduct(
     updates.thumbnail_url = images[0];
   }
 
+  // Photo check: only for listings that still look like a match, and only to
+  // catch short garments / fill a missing colour (see cutFromVisual).
+  const merged = <T>(key: string, stored: T): T => (key in updates ? updates[key] as T : stored);
+  const stillCandidate = merged<number | null>('is_coat', product.is_coat) !== 0
+    && merged<string | null>('gender', product.gender) !== 'women'
+    && merged<string | null>('cut', product.cut) !== 'short'
+    && merged<number | null>('length_cm', product.length_cm) === null
+    && !merged<number>('is_black', product.is_black);
+  if (stillCandidate) {
+    const photoUrls = images.length > 0 ? images : storedImages(product);
+    const visual = photoUrls.length > 0 ? await visualCheck(env, photoUrls, String(updates.title ?? product.title)) : null;
+    if (visual) {
+      updates.visual_facts = JSON.stringify(visual);
+      updates.visual_checked_at = now;
+      if (cutFromVisual(visual) === 'short') updates.cut = 'short';
+      if (!merged<string | null>('color_primary', product.color_primary) && visual.color) {
+        const colour = detectColor(visual.color);
+        updates.color_primary = colour.primary ?? visual.color;
+        updates.color_hex = colour.hex;
+        updates.is_black = colour.isBlack ? 1 : 0;
+        updates.color_score = colour.isBlack ? 0 : 1;
+      }
+    }
+  }
+
   const keys = Object.keys(updates);
   await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
     .bind(...Object.values(updates), productId)
     .run();
   await recordPrice(env, productId, currentCents, currency);
   await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
+}
+
+function storedImages(product: Pick<ProductForEnrichment, 'image_urls' | 'thumbnail_url'>): string[] {
+  try {
+    const parsed = JSON.parse(product.image_urls || '[]');
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(String);
+  } catch {
+    // fall through
+  }
+  return product.thumbnail_url ? [product.thumbnail_url] : [];
 }
 
 function labeledValue(text: string, labels: string): string | null {
