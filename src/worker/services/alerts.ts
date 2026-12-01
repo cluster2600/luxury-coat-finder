@@ -28,6 +28,8 @@ interface ProductRow {
   length_cm: number | null;
   price_chf_cents: number | null;
   color_primary: string | null;
+  gender: string | null;
+  cut: string | null;
   [column: string]: unknown;
 }
 
@@ -38,6 +40,7 @@ interface ProductRow {
  */
 export function matchesPreferences(row: ProductRow, prefs: Preferences): boolean {
   if (row.is_coat !== 1 || !row.is_active || row.is_sold) return false;
+  if (row.gender === 'women' || row.cut === 'short') return false;
   if (row.is_black && prefs.excludedColors.includes('black')) return false;
   const colour = (row.color_primary || '').toLowerCase();
   if (colour && prefs.excludedColors.some(excluded => excluded !== 'black' && colour.includes(excluded.toLowerCase()))) return false;

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { buildSearchQuery, calculateScores, sortProducts } from '../src/worker/utils/search';
-import { isBlockedPage } from '../src/worker/services/scraper';
+import { isBlockedPage, isRemovedPage } from '../src/worker/services/scraper';
+
+describe('isRemovedPage', () => {
+  it('detects deleted listings', () => {
+    expect(isRemovedPage('Page not found', 'Page not found\nGo back home')).toBe(true);
+    expect(isRemovedPage('', '404 error - this page does not exist')).toBe(true);
+  });
+
+  it('keeps real listings, even ones that mention "not found" further down', () => {
+    expect(isRemovedPage('Loro Piana cashmere overcoat', `Loro Piana cashmere overcoat\n${'Details. '.repeat(100)}\nSize not found? Ask the seller`)).toBe(false);
+  });
+});
 
 describe('isBlockedPage', () => {
   it('detects rate-limit and bot-check pages', () => {
@@ -33,6 +44,15 @@ describe('buildSearchQuery', () => {
     expect(query).toContain('material_cashmere_pct <> 0');
   });
 
+  it('hides womenswear and short cuts by default', () => {
+    const { query } = buildSearchQuery(filters);
+    expect(query).toContain("(gender IS NULL OR gender <> 'women')");
+    expect(query).toContain("(cut IS NULL OR cut <> 'short')");
+    const all = buildSearchQuery({ ...filters, gender: 'any', includeShort: true }).query;
+    expect(all).not.toContain('gender');
+    expect(all).not.toContain('cut IS NULL');
+  });
+
   it('can include black with excludedColors=none', () => {
     expect(buildSearchQuery({ excludedColors: ['none'] }).query).not.toContain('is_black');
   });
@@ -54,6 +74,12 @@ describe('calculateScores', () => {
     expect(a.totalScore).toBe(1);
     expect(b.totalScore).toBeLessThan(0.6);
     expect(b.totalScore).toBeGreaterThan(0);
+  });
+
+  it('ranks a coat described as long above an unknown cut when length is unknown', () => {
+    const long = calculateScores({ ...unknown, cut: 'long' }, filters);
+    const plain = calculateScores(unknown, filters);
+    expect(long.lengthScore).toBeGreaterThan(plain.lengthScore);
   });
 
   it('accepts size ranges', () => {

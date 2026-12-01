@@ -7,7 +7,9 @@ A personal coat hunter. It watches second-hand platforms for long coats in fine 
 ## What it does
 
 - **Scrapes** Vestiaire Collective, Grailed and Vinted search results every 6 hours for the default queries (cashmere / alpaca / camel hair / vicuña coat, size 52). Sanpetuna listings can be added one URL at a time.
+- **Searches inside men's sections**: Vestiaire `/men-clothing/coats/`, Vinted's men catalogue (`/catalog/5-men`), Grailed `/shop?query=` (Grailed ignores `q`). Queries carry no size; size is read from the listing.
 - **Drops non-coats** at save time (sneakers, scarves, keychains, blazers…) using the title, then confirms with AI on the detail page.
+- **Hides womenswear and short cuts by default**: gender comes from the platform URL or section, words in the title, a list of women-only brands, then the AI; cut is "short" for pea coats, car coats, bombers, puffers, cropped and duffle styles or a measured length under 95 cm. A coat described as long ranks higher when its length isn't measured.
 - **Reads every candidate's detail page** (once a week at most) with Browser Rendering, and extracts facts with labelled-field parsers plus Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`, JSON schema output): coat or not, shell composition, colour, EU size, measured length, condition, sold status.
 - **Ranks instead of hiding.** Listings whose size or length is not stated stay in results, ranked below confirmed matches and labelled "size unconfirmed" / "length unconfirmed". `strict=true` hides them.
 - **Shows prices in CHF**, converted with daily ECB rates (frankfurter.app, cached in KV), while keeping the listing's own price.
@@ -186,6 +188,8 @@ Owner (bearer token):
 | `targetSizeEu` | string | EU size, matches ranges like `50-52` |
 | `minLengthCm` | number | Minimum measured length |
 | `strict` | bool | Hide listings with unknown size/length |
+| `gender` | string | `men` (default) hides women's listings; `any` shows all |
+| `includeShort` | bool | Show short styles (pea coats, bombers, puffers…) |
 | `maxPriceCents` / `maxPrice` | number | CHF cents / CHF |
 | `preferredBrands`, `preferredConditions`, `platforms` | list | |
 | `sortBy` | string | `relevance` (default), `price_asc`, `price_desc`, `newest`, `oldest`, `discount`, `length_desc`, `material_score` |
@@ -208,6 +212,9 @@ Listings not yet confirmed as coats are multiplied by 0.85.
 - Material percentages: a positive value is a stated share, `-1` means the fibre is mentioned without a share, `0` means not mentioned.
 - `is_coat`: `1` coat, `0` not a coat (hidden from search), `NULL` not yet known.
 - `enriched_at`: when the detail page was last read; `NULL` means only the search card is known.
+- `gender`: `men`, `women`, `unisex` or `NULL`; `cut`: `short`, `long` or `NULL`.
+- US/UK tailoring sizes are converted: `42L` / `42R` → EU 52 (chest + 10).
+- Detail reads are spaced per platform (Vinted 60 s apart, queued only by maintenance). A rate-limit page sets a 2-hour per-platform pause (`blocked:<platform>` in KV); a 404 page marks the listing removed.
 - Platforms other than Vestiaire, Grailed, Vinted and Sanpetuna are seeded but inactive: they have no working card selectors yet.
 
 ## License

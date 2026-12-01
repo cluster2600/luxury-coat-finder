@@ -6,12 +6,18 @@ import { runMaintenance } from './services/maintenance';
 /** Platforms whose search pages the cron scrapes (the ones with working card selectors). */
 export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted'];
 
+/**
+ * Searches run inside each platform's men's (coat) section. No size in the
+ * query: platforms match "52" as text and drop listings that state the size
+ * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
+ */
 export const SCHEDULED_QUERIES = [
-  'cashmere coat size 52',
-  'alpaca coat size 52',
-  'camel hair coat size 52',
-  'vicuna coat size 52',
-  'luxury coat size 52 long',
+  'cashmere coat',
+  'cashmere overcoat',
+  'alpaca coat',
+  'camel hair coat',
+  'vicuna coat',
+  'long cashmere coat',
 ];
 
 export default {

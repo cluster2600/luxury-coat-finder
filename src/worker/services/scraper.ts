@@ -12,6 +12,10 @@ import {
   validEuSize,
   validLength,
   normaliseBrand,
+  detectGender,
+  detectCut,
+  cutFromLength,
+  type Gender,
 } from '../utils/parse';
 import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
@@ -152,11 +156,12 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 
     // Clearly-not-a-coat listings (sneakers, keychains, scarves) are not stored at all.
     const coats = products.filter(product => classifyCoat(product.title) !== false);
+    const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b/.test(platform.search_url_template) ? 'men' : null;
     const skipped = products.length - coats.length;
 
     for (const product of coats) {
       try {
-        const result = await saveProduct(product, platformId, env, rates);
+        const result = await saveProduct(product, platformId, env, rates, scopedGender);
         if (result === 'new') productsNew++;
         if (result === 'updated') productsUpdated++;
       } catch (error) {
@@ -180,6 +185,9 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
  * Listings that already name a target fibre go first.
  */
 async function queueEnrichment(env: Env, platformId: string, products: ScrapedProduct[]): Promise<number> {
+  // Vinted reads are queued only by maintenance, as one evenly spaced sequence;
+  // parallel search jobs would each start their own burst.
+  if (platformId === 'vinted') return 0;
   const candidates = products
     .filter(product => !detectColor(product.title).isBlack)
     .sort((a, b) => Number(hasTargetMaterial(extractMaterials(b.title))) - Number(hasTargetMaterial(extractMaterials(a.title))));
@@ -202,17 +210,32 @@ async function queueEnrichment(env: Env, platformId: string, products: ScrapedPr
   return toQueue.length;
 }
 
+/**
+ * Seconds between detail reads per platform. Vinted rate-limits bursts hard
+ * (it served "You are rate limited" pages at 3–6 parallel reads), so its reads
+ * are spread a minute apart; the others tolerate a faster pace.
+ */
+const ENRICH_SPACING_SECONDS: Record<string, number> = { vinted: 60, grailed: 8, vestiaire: 5 };
+
 export async function enqueueEnrich(env: Env, platformId: string | null, productIds: string[]): Promise<void> {
+  const position: Record<string, number> = {};
   for (let i = 0; i < productIds.length; i += 100) {
-    const batch = productIds.slice(i, i + 100).map(productId => ({
-      body: {
-        kind: 'enrich' as const,
-        productId,
-        jobId: `enrich_${productId}`,
-        platformId: platformId ?? productId.split(':')[0],
-        searchQuery: '',
-      },
-    }));
+    const batch = productIds.slice(i, i + 100).map(productId => {
+      const platform = platformId ?? productId.split(':')[0];
+      const index = position[platform] = (position[platform] ?? -1) + 1;
+      // Queues accept delays up to 12 hours.
+      const delaySeconds = Math.min(index * (ENRICH_SPACING_SECONDS[platform] ?? 5), 43_200);
+      return {
+        delaySeconds,
+        body: {
+          kind: 'enrich' as const,
+          productId,
+          jobId: `enrich_${productId}`,
+          platformId: platform,
+          searchQuery: '',
+        },
+      };
+    });
     if (batch.length) await env.SCRAPE_QUEUE.sendBatch(batch);
   }
 }
@@ -224,7 +247,9 @@ async function scrapeCards(env: Env, url: string, selector: string): Promise<Bro
     elements: [{ selector }],
     userAgent: USER_AGENT,
     viewport: { width: 1440, height: 1200 },
-    gotoOptions: { waitUntil: 'domcontentloaded', timeout: 60000 },
+    // Category/shop pages (Grailed /shop, Vestiaire /men-clothing/coats/) render
+    // their cards client-side after the first HTML; wait for the network to settle.
+    gotoOptions: { waitUntil: 'networkidle2', timeout: 60000 },
     waitForSelector: { selector, timeout: 30000 },
     waitForTimeout: 1500,
     actionTimeout: 60000,
@@ -487,6 +512,7 @@ async function saveProduct(
   platformId: string,
   env: Env,
   rates: Record<string, number>,
+  scopedGender: Gender | null = null,
 ): Promise<'new' | 'updated'> {
   const id = generateProductId(platformId, product.externalId);
   const now = new Date().toISOString();
@@ -504,6 +530,10 @@ async function saveProduct(
   const images = product.images.filter(Boolean);
   const sizeEu = parseSizeField(product.sizeField) ?? parseExplicitEuSize(product.title);
   const length = parseExplicitLength(product.title);
+  const brand = normaliseBrand(product.brand);
+  // A listing found in a men's-only search section is menswear unless it says otherwise.
+  const gender = detectGender(product.title, product.url, brand) ?? scopedGender;
+  const cut = cutFromLength(length) ?? detectCut(product.title);
 
   const row: Record<string, unknown> = {
     id,
@@ -511,8 +541,10 @@ async function saveProduct(
     external_id: product.externalId,
     url: product.url,
     title: product.title,
-    brand: normaliseBrand(product.brand),
+    brand,
     description: product.description || null,
+    gender,
+    cut,
     color_primary: color.primary,
     color_hex: color.hex,
     is_black: color.isBlack ? 1 : 0,
@@ -553,6 +585,9 @@ async function saveProduct(
         delete row[key];
       }
       for (const key of MATERIAL_KEYS) delete row[`material_${key}_pct`];
+      // Gender/cut from the card only fill gaps; they never erase detail-page facts.
+      if (gender === null) delete row.gender;
+      if (cut === null) delete row.cut;
     } else {
       for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
       if (images.length === 0) delete row.image_urls;
@@ -619,6 +654,15 @@ const BLOCK_PATTERN = /you are rate limited|too many requests|access denied|veri
 export function isBlockedPage(text: string): boolean {
   const compact = text.replace(/\s+/g, ' ').trim();
   return compact.length < 300 || (compact.length < 3000 && BLOCK_PATTERN.test(compact));
+}
+
+const REMOVED_PATTERN = /^(?:page not found|404\b|not found|oops|sorry,? (?:this|the) (?:page|item|listing)|this (?:page|item|listing) (?:doesn'?t|does not|no longer) exist|item (?:not found|unavailable|deleted)|listing (?:not found|removed|deleted))/i;
+
+/** A deleted listing: the platform shows a 404 / "page not found" page. */
+export function isRemovedPage(h1: string, text: string): boolean {
+  if (h1 && REMOVED_PATTERN.test(h1.trim())) return true;
+  const head = text.replace(/\s+/g, ' ').trim().slice(0, 400);
+  return text.length < 4000 && /\b(?:page not found|404 error|this page (?:doesn'?t|does not) exist)\b/i.test(head);
 }
 
 /** After a block, leave the platform alone for this long. */
@@ -700,8 +744,18 @@ export async function enrichProduct(
   const rates = options.rates ?? await getRatesToChf(env);
   const { text, html } = page;
   const platformId = product.platform_id;
-  // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
   const h1 = cleanText(extractTag(html, 'h1'));
+
+  // A deleted listing shows a 404 page: mark it gone, keep its facts and title.
+  if (isRemovedPage(h1, text)) {
+    await env.DB.prepare('UPDATE products SET is_active = 0, is_sold = 1, enriched_at = ?, scraped_at = ? WHERE id = ?')
+      .bind(now, now, productId)
+      .run();
+    await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
+    return;
+  }
+
+  // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
   const heading = h1 && !/^(?:(?:men'?s|women'?s)\s+)?(?:coats?|jackets?|outerwear|clothing)(?:\s+for\s+(?:men|women))?$/i.test(h1) ? h1 : '';
   const title = heading || product.title;
   const facts = await extractListingFacts(env, title, text);
@@ -758,6 +812,13 @@ export async function enrichProduct(
     updates.size_measured_length_cm = length;
   }
 
+  // Who it is for and how long it is cut. A measured length beats words.
+  const finalTitle = String(updates.title ?? product.title);
+  const gender = detectGender(finalTitle, product.url, (updates.brand as string | undefined) ?? null) ?? facts?.gender ?? null;
+  if (gender) updates.gender = gender;
+  const cut = cutFromLength(length) ?? detectCut(finalTitle) ?? facts?.cut ?? null;
+  if (cut) updates.cut = cut;
+
   setIfText(updates, 'condition', labeledValue(text, 'Condition') || facts?.condition);
   setIfText(updates, 'seller_location', labeledValue(text, 'Location')?.split(', from the seller')[0]);
 
@@ -771,7 +832,7 @@ export async function enrichProduct(
   // Price
   const priceSegment = text.match(/Listed by[\s\S]{0,600}?(?:Sizing guide|Add to Bag|DETAILS|Details)/i)?.[0]
     || text.slice(0, 2200);
-  const priceMatches = [...priceSegment.matchAll(/(?:(?:CHF|EUR|USD|GBP)\s*\d[\d\s,.']*|\d[\d\s,.']*\s*(?:CHF|EUR|USD|GBP)|[$€£]\s*\d[\d,.]*)/gi)];
+  const priceMatches = [...priceSegment.matchAll(/(?:(?:CHF|EUR|USD|GBP|SEK|NOK|DKK|PLN|CZK)\s*\d[\d\s,.']*|\d[\d\s,.']*\s*(?:CHF|EUR|USD|GBP|SEK|NOK|DKK|PLN|CZK)|[$€£]\s*\d[\d,.]*)/gi)];
   let currentCents: number | null = null;
   let currency = 'EUR';
   if (priceMatches.length > 0) {

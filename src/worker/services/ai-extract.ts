@@ -11,6 +11,8 @@ export interface AiListingFacts {
   length_cm: number | null;
   condition: string | null;
   sold: boolean | null;
+  gender: 'men' | 'women' | 'unisex' | null;
+  cut: 'short' | 'long' | null;
 }
 
 const SCHEMA = {
@@ -31,8 +33,10 @@ const SCHEMA = {
     length_cm: { type: ['number', 'null'] },
     condition: { type: ['string', 'null'] },
     sold: { type: ['boolean', 'null'] },
+    gender: { type: ['string', 'null'] },
+    cut: { type: ['string', 'null'] },
   },
-  required: ['is_coat', 'garment_type', 'composition', 'color', 'size_eu', 'length_cm', 'condition', 'sold'],
+  required: ['is_coat', 'garment_type', 'composition', 'color', 'size_eu', 'length_cm', 'condition', 'sold', 'gender', 'cut'],
 };
 
 const SYSTEM_PROMPT = `You extract facts about ONE second-hand clothing listing from the text of its product page.
@@ -44,7 +48,9 @@ Only report what the page states about this item. Never guess. Use null when a f
 - size_eu: the item's European/Italian/French size as a number like "52" or a range "50-52". Convert only if the page gives an explicit EU/IT/FR size; do not convert US/UK chest sizes or letter sizes. null otherwise.
 - length_cm: the garment's back/total length in centimetres only if a length measurement is stated (convert inches × 2.54). Never estimate from the size.
 - condition: the condition label as written.
-- sold: true if the page says the item is sold, reserved, removed or unavailable.`;
+- sold: true if the page says the item is sold, reserved, removed or unavailable.
+- gender: "men" or "women" if the page or category says who the garment is for (men's/women's section, menswear/womenswear), "unisex" if stated, else null.
+- cut: "short" for hip- or thigh-length styles (pea coat, car coat, bomber, puffer, cropped, duffle), "long" for below-the-knee, long-line or full-length coats, null if the page does not say.`;
 
 /**
  * Asks Workers AI to read a detail page. Returns null on any failure; callers
@@ -66,7 +72,13 @@ export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, p
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== 'object') return null;
     return {
-      is_coat: typeof parsed.is_coat === 'boolean' ? parsed.is_coat : null,
+      // The model sometimes answers null for obvious non-coats (pins, sneakers)
+      // while naming the garment; use the garment type then.
+      is_coat: typeof parsed.is_coat === 'boolean'
+        ? parsed.is_coat
+        : typeof parsed.garment_type === 'string' && parsed.garment_type.trim()
+          ? /coat|parka|trench|cape|mantel|manteau|cappotto|abrigo/i.test(parsed.garment_type) && !/sport\s*coat|suit/i.test(parsed.garment_type)
+          : null,
       garment_type: typeof parsed.garment_type === 'string' ? parsed.garment_type : null,
       composition: Array.isArray(parsed.composition)
         ? parsed.composition
@@ -78,6 +90,8 @@ export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, p
       length_cm: typeof parsed.length_cm === 'number' ? parsed.length_cm : null,
       condition: typeof parsed.condition === 'string' ? parsed.condition : null,
       sold: typeof parsed.sold === 'boolean' ? parsed.sold : null,
+      gender: ['men', 'women', 'unisex'].includes(parsed.gender) ? parsed.gender : null,
+      cut: ['short', 'long'].includes(parsed.cut) ? parsed.cut : null,
     };
   } catch (error) {
     console.warn('AI extraction failed:', error);

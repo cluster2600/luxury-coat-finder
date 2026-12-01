@@ -206,6 +206,10 @@ export interface SearchFilters {
   platforms?: string[];
   /** Hide listings whose size/length are unknown instead of ranking them lower. */
   strict?: boolean;
+  /** 'men' (default) hides women's listings; 'any' shows everything. */
+  gender?: 'men' | 'any';
+  /** Show short styles (pea coats, bombers, puffers…); hidden by default. */
+  includeShort?: boolean;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   page?: number;

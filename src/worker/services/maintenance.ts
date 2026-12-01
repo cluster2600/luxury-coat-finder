@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, detectColor, extractMaterials, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -13,6 +13,7 @@ export interface MaintenanceSummary {
   staleJobs: number;
   repriced: number;
   reclassified: number;
+  genderCutFilled: number;
   expired: number;
   queuedRechecks: number;
   queuedBackfill: number;
@@ -31,7 +32,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -84,6 +85,22 @@ export async function runMaintenance(
   }
   summary.reclassified = statements.length;
 
+  // 3b. Gender and cut for any listing still missing them (fills gaps only;
+  //     never overrides what a detail page established).
+  const missing = await env.DB.prepare('SELECT id, title, url, brand, length_cm, gender, cut FROM products WHERE gender IS NULL OR cut IS NULL LIMIT ?')
+    .bind(reclassifyLimit)
+    .all<{ id: string; title: string; url: string; brand: string | null; length_cm: number | null; gender: string | null; cut: string | null }>();
+  const fillStatements = missing.results.flatMap(row => {
+    const gender = row.gender ?? detectGender(row.title, row.url, row.brand);
+    const cut = row.cut ?? cutFromLength(row.length_cm) ?? detectCut(row.title);
+    if (gender === row.gender && cut === row.cut) return [];
+    return [env.DB.prepare('UPDATE products SET gender = ?, cut = ? WHERE id = ?').bind(gender, cut, row.id)];
+  });
+  for (let i = 0; i < fillStatements.length; i += 100) {
+    await env.DB.batch(fillStatements.slice(i, i + 100));
+  }
+  summary.genderCutFilled = fillStatements.length;
+
   // 4. Expire listings no longer showing up (saved coats are re-checked instead)
   const cutoff = isoAgo(EXPIRE_AFTER_DAYS * 86400_000);
   const expired = await env.DB.prepare(`
@@ -106,6 +123,7 @@ export async function runMaintenance(
   const backfill = await env.DB.prepare(`
     SELECT id FROM products
     WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND is_black = 0 AND (is_coat IS NULL OR is_coat = 1)
+      AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
     ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
              last_seen_at DESC
     LIMIT ?
