@@ -23,6 +23,11 @@ const CURRENCY_SYMBOLS: Array<[RegExp, string]> = [
   [/\bEUR\b|€/i, 'EUR'],
   [/\bGBP\b|£/i, 'GBP'],
   [/\bJPY\b|¥|円/i, 'JPY'],
+  [/\bSEK\b/i, 'SEK'],
+  [/\bNOK\b/i, 'NOK'],
+  [/\bDKK\b/i, 'DKK'],
+  [/\bPLN\b|zł/i, 'PLN'],
+  [/\bCZK\b|Kč/i, 'CZK'],
   [/\bCAD\b|C\$/i, 'CAD'],
   [/\bAUD\b|A\$/i, 'AUD'],
   [/\bUSD\b|US\$|\$/i, 'USD'],
@@ -191,7 +196,7 @@ export function normaliseBrand(brand: string | null | undefined): string | null 
 // ---------------------------------------------------------------------------
 
 const COAT_WORDS = /(?<![\p{L}])(?:over)?coats?(?![\p{L}])|topcoat|overcoat|greatcoat|chesterfield|ulster|polo coat|pea ?coat|peacoat|duffle|duffel|trench|parka|cape(?![\p{L}])|loden|manteau|mantel|cappotto|cappottino|abrigo|paletot|pardessus|caban|redingote|cabanjacke/iu;
-const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|keychain|key ?ring|scarf|scarves|stole|shawl|beanie|hat(?![\p{L}])|gloves?|sweaters?|jumper|pullover|cardigan|knit(?:wear)?(?![\p{L}])|hoodie|sweatshirt|sweatpants|trousers|pants|jeans|shorts|skirt|dress(?![\p{L}])|shirt|t-shirt|tee(?![\p{L}])|polo shirt|blazer|suit(?![\p{L}])|waistcoat|vest(?![\p{L}])|gilet|bag(?![\p{L}])|wallet|belt(?![\p{L}])|blanket|throw|socks|poncho|bracelet|necklace|ring(?![\p{L}])|sunglasses|watch(?![\p{L}])/iu;
+const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|chuck taylor|bapesta|(?<![\p{L}])pins?(?![\p{L}])|matches|(?<![\p{L}])caps?(?![\p{L}])|gift set|keychain|key ?ring|scarf|scarves|stole|shawl|beanie|hat(?![\p{L}])|gloves?|sweaters?|jumper|pullover|cardigan|knit(?:wear)?(?![\p{L}])|hoodie|sweatshirt|sweatpants|trousers|pants|jeans|shorts|skirt|dress(?![\p{L}])|shirt|t-shirt|tee(?![\p{L}])|polo shirt|blazer|suit(?![\p{L}])|waistcoat|vest(?![\p{L}])|gilet|bag(?![\p{L}])|wallet|belt(?![\p{L}])|blanket|throw|socks|poncho|bracelet|necklace|ring(?![\p{L}])|sunglasses|watch(?![\p{L}])/iu;
 
 /**
  * true = clearly a coat, false = clearly something else, null = can't tell
@@ -209,8 +214,84 @@ export function classifyCoat(title: string): boolean | null {
 }
 
 // ---------------------------------------------------------------------------
+// Gender and cut
+// ---------------------------------------------------------------------------
+
+export type Gender = 'men' | 'women' | 'unisex';
+export type Cut = 'short' | 'long';
+
+/** Brands that only make womenswear (as far as resale listings go). */
+const WOMEN_ONLY_BRANDS = [
+  'max mara', 'maxmara', "'s max mara", 's max mara', 'weekend max mara', 'max mara atelier', 'max mara studio', 'sportmax',
+  'marina rinaldi', 'marella', 'max & co', 'max&co', 'pennyblack', 'chloé', 'chloe', 'see by chloé', 'isabel marant étoile',
+  'isabel marant etoile', 'sézane', 'sezane', 'ganni', 'toteme', 'totême', 'khaite', 'escada', 'reformation', 'self-portrait',
+  'zimmermann', 'ulla johnson', 'lisa yang', 'lafayette 148', 'st. john', 'st john', 'akris', 'fabiana filippi', 'aritzia',
+  'cinzia rocca', 'eileen fisher', 'talbots', 'ann taylor', 'j.jill', 'chico\'s', 'white house black market', 'anne klein',
+  'kate spade', 'diane von furstenberg', 'dvf', 'tory burch', 'by malene birger', 'samsøe & samsøe women', 'agnona donna',
+  'ted baker london women', 'lac demure', 'loulou studio', 'joseph women', 'the frankie shop', 'mango woman',
+  'gerard darel', 'gérard darel', 'maje', 'ba&sh', 'bash paris', 'claudie pierlot', 'comptoir des cotonniers', 'vanessa bruno',
+  'paule ka', 'kookai', 'kookaï', 'hobbs', 'karen millen', 'l.k. bennett', 'lk bennett', 'me+em', '& other stories',
+  'des petits hauts', 'ines de la fressange', 'rouje', 'sessùn', 'sessun', 'twinset', 'twin-set', 'liu jo', 'pinko',
+  'elisabetta franchi', 'patrizia pepe', 'alberta ferretti', 'blumarine', 'marc cain', 'gerry weber', 'betty barclay',
+  'basler', 'windsor women', 'luisa cerano', 'riani', 'taifun', 'dorothee schumacher',
+];
+
+const WOMEN_WORDS = /(?<![\p{L}])(?:women'?s?|womens|woman'?s?|wmns|ladies|lady'?s|female|femme|donna|damen|mujer|her(?![\p{L}]))(?![\p{L}])/iu;
+const MEN_WORDS = /(?<![\p{L}])(?:men'?s?|mens|man'?s|male|homme|uomo|herren|hombre|gentlemen'?s?)(?![\p{L}])/iu;
+
+/**
+ * Who the listing is for. The platform URL is the strongest signal
+ * (Vestiaire: /men-clothing/ vs /women-clothing/), then words in the title,
+ * then women-only brands. null = unknown.
+ */
+export function detectGender(title: string, url = '', brand: string | null = null): Gender | null {
+  if (/\/women[-_]?(?:clothing|swear)?\b|\/womenswear\//i.test(url)) return 'women';
+  if (/\/men-clothing\/|\/menswear\//i.test(url)) return 'men';
+  const text = `${title} ${brand || ''}`;
+  const women = WOMEN_WORDS.test(text);
+  const men = MEN_WORDS.test(text);
+  if (women && !men) return 'women';
+  if (men && !women) return 'men';
+  if (men && women) return 'unisex';
+  const brandText = ` ${(brand || '').toLowerCase()} ${title.toLowerCase()} `;
+  if (WOMEN_ONLY_BRANDS.some(name => brandText.includes(` ${name} `) || brandText.startsWith(` ${name}`))) return 'women';
+  return null;
+}
+
+const SHORT_CUT = /pea[\s-]?coat|peacoat|caban(?:jacke)?|car[\s-]?coat|bomber|puffer|down jacket|blouson|cropped|(?<![\p{L}])short(?![\p{L}])|hip[\s-]length|waist[\s-]length|thigh[\s-]length|duffle|duffel|field coat|barn coat|shacket|shirt[\s-]?jacket|kurz|corto|courte?(?![\p{L}])/iu;
+const LONG_CUT = /longline|long[\s-]?line|(?<![\p{L}])long(?![\p{L}])|maxi|full[\s-]length|ankle[\s-]length|floor[\s-]length|calf[\s-]length|lungo|lunga|longue|(?<![\p{L}])lang(?![\p{L}])|greatcoat|great coat|ulster/iu;
+
+/**
+ * Coat length class from words in the title. A coat you want at 120 cm is
+ * never a pea coat, bomber or puffer. "short" wins over "long" ("short
+ * puffer with long sleeves"), except when the title explicitly says long-line.
+ */
+export function detectCut(title: string): Cut | null {
+  if (!title) return null;
+  const long = LONG_CUT.test(title);
+  const short = SHORT_CUT.test(title);
+  if (short && !/longline|long[\s-]?line|full[\s-]length|maxi/iu.test(title)) return 'short';
+  if (long) return 'long';
+  return null;
+}
+
+/** Maps a measured length to a cut, given the minimum the owner wants. */
+export function cutFromLength(lengthCm: number | null, minLengthCm = 120): Cut | null {
+  if (lengthCm === null || !Number.isFinite(lengthCm)) return null;
+  if (lengthCm < 95) return 'short';
+  if (lengthCm >= minLengthCm - 5) return 'long';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Size and length
 // ---------------------------------------------------------------------------
+
+/** "42L", "44R", "Sz 40 L" → EU "52", "54", "50". */
+export function parseUsSuitSize(text: string): string | null {
+  const match = text.match(/(?<![\d.])(3[6-9]|4[0-8])\s?(S|R|L|XL|T)(?![\p{L}\d])/u);
+  return match ? validEuSize(String(Number(match[1]) + 10)) : null;
+}
 
 export function validEuSize(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null;
@@ -236,6 +317,10 @@ const LETTER_TO_EU: Record<string, string> = { XS: '44', S: '46', M: '48', L: '5
  */
 export function parseExplicitEuSize(text: string): string | null {
   if (!text) return null;
+  // US/UK tailoring sizes ("42L", "Sz 44R"): chest inches + 10 = EU size. Checked
+  // first so "Size 44L" is not read as EU 44.
+  const suit = parseUsSuitSize(text);
+  if (suit) return suit;
   const labelled = text.match(/\b(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*|it\s*)?(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)
     || text.match(/\b(\d{2}(?:\s*[-–/]\s*\d{2})?)\s*(?:eu|it|fr|de)\b/i);
   const fromNumber = validEuSize(labelled?.[1]);

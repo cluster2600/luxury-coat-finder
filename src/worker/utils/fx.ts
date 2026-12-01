@@ -7,6 +7,11 @@ export const FALLBACK_TO_CHF: Record<string, number> = {
   USD: 0.8,
   GBP: 1.07,
   JPY: 0.0054,
+  SEK: 0.083,
+  NOK: 0.078,
+  DKK: 0.126,
+  PLN: 0.22,
+  CZK: 0.037,
   CAD: 0.58,
   AUD: 0.53,
 };

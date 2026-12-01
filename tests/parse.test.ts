@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyCoat,
+  cutFromLength,
   detectColor,
+  detectCut,
+  detectGender,
   extractMaterials,
   MATERIAL_PRESENT_UNKNOWN,
   normaliseBrand,
@@ -23,6 +26,8 @@ describe('parsePrice', () => {
     ['12,50 €', 1250, 'EUR'],
     ['US$ 2,400', 240000, 'USD'],
     ['€1.295', 129500, 'EUR'],
+    ['1.217 SEK', 121700, 'SEK'],
+    ['985 kr DKK', 98500, 'DKK'],
   ])('%s', (text, cents, currency) => {
     expect(parsePrice(text)).toEqual({ current: cents, currency });
   });
@@ -108,7 +113,8 @@ describe('sizes', () => {
     ['Overcoat EU 50-52', '50-52'],
     ['US 6 IT 40', null],
     ['Vintage 1952 coat', null],
-    ['Coat 42R', null],
+    ['Coat 42R', '52'],
+    ['Coat 42', null],
     ['Size XL', '52'],
     ['XL / 52', '52'],
   ])('parseExplicitEuSize(%s) = %s', (text, expected) => {
@@ -130,6 +136,57 @@ describe('sizes', () => {
     expect(sizeIncludes('52', 52)).toBe(true);
     expect(sizeIncludes('54', 52)).toBe(false);
     expect(sizeIncludes(null, 52)).toBe(false);
+  });
+});
+
+describe('detectGender', () => {
+  it.each([
+    ['Cashmere coat Max Mara', 'https://www.vestiairecollective.com/women-clothing/coats/max-mara/x-1.shtml', null, 'women'],
+    ['Cashmere coat Loro Piana', 'https://www.vestiairecollective.com/men-clothing/coats/loro-piana/x-2.shtml', null, 'men'],
+    ["Burberry Women's Funnel Neck Wool Coat", '', null, 'women'],
+    ["Lauren Ralph Lauren Men's Cashmere Blend Overcoat", '', null, 'men'],
+    ['101801 cashmere coat', '', 'Max Mara', 'women'],
+    ['Cashmere coat', '', 'Isabel Marant Étoile', 'women'],
+    ['Hermès cashmere coat', '', 'Hermès', null],
+    ['Kiton overcoat', '', 'Kiton', null],
+    ['beige savoy taylors guild pure cashmere coat men', '', null, 'men'],
+    ['Burberry trench for women', '', null, 'women'],
+  ])('%s', (title, url, brand, expected) => {
+    expect(detectGender(title, url, brand)).toBe(expected);
+  });
+});
+
+describe('detectCut', () => {
+  it.each([
+    ['Camel wool cashmere pea coat', 'short'],
+    ['Moncler puffer jacket', 'short'],
+    ['Cropped alpaca coat', 'short'],
+    ['Cashmere car coat', 'short'],
+    ['Long cashmere overcoat', 'long'],
+    ['Longline camel coat', 'long'],
+    ['Cappotto lungo in alpaca', 'long'],
+    ['Loro Piana cashmere overcoat', null],
+    ['Short-sleeve logo tee', 'short'],
+  ])('%s → %s', (title, expected) => {
+    expect(detectCut(title)).toBe(expected);
+  });
+
+  it('cutFromLength', () => {
+    expect(cutFromLength(80)).toBe('short');
+    expect(cutFromLength(118)).toBe('long');
+    expect(cutFromLength(105)).toBeNull();
+    expect(cutFromLength(null)).toBeNull();
+  });
+});
+
+describe('US suit sizes', () => {
+  it.each([
+    ['Loro Piana Overcoat Size 44L', '54'],
+    ["Men's Barneys NYC overcoat 42R", '52'],
+    ['Sz 40 L', '50'],
+    ['Overcoat 42 long', null],
+  ])('%s → %s', (text, expected) => {
+    expect(parseExplicitEuSize(text)).toBe(expected);
   });
 });
 

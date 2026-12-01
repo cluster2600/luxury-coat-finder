@@ -59,6 +59,8 @@ function normaliseRow(product: ProductData): Record<string, any> {
     priceChfCents: read('priceChfCents', 'price_chf_cents', null),
     discountPct: read('discountPct', 'discount_pct', 0) ?? 0,
     isCoat: read('isCoat', 'is_coat', null),
+    gender: read('gender', 'gender', null),
+    cut: read('cut', 'cut', null),
     enrichedAt: read('enrichedAt', 'enriched_at', null),
 
     condition: p.condition ?? null,
@@ -197,6 +199,8 @@ export function formatProductResponse(product: ProductData): Record<string, any>
 
     priceChfCents: p.priceChfCents,
     isCoat,
+    gender: p.gender,
+    cut: p.cut,
     sizeConfirmed: Boolean(p.sizeEu),
     lengthConfirmed: p.lengthCm !== null && p.lengthCm !== undefined,
     enrichedAt: p.enrichedAt,

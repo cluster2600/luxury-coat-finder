@@ -34,6 +34,11 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   const conditions: string[] = ['is_active = 1', 'is_sold = 0', '(is_coat IS NULL OR is_coat = 1)'];
   const params: unknown[] = [];
 
+  // Menswear by default: women's listings are hidden unless gender=any.
+  if (filters.gender !== 'any') conditions.push("(gender IS NULL OR gender <> 'women')");
+  // Long coats by default: pea coats, bombers, puffers etc. are hidden unless includeShort.
+  if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short')");
+
   if (filters.q) {
     const like = `%${filters.q}%`;
     conditions.push('(title LIKE ? OR brand LIKE ? OR description LIKE ?)');
@@ -141,7 +146,8 @@ export function calculateScores(product: Record<string, any>, filters: SearchFil
   let lengthScore = 0;
   if (filters.minLengthCm) {
     const length = Number(product.lengthCm);
-    if (!product.lengthCm || !Number.isFinite(length)) lengthScore = UNKNOWN_SCORE;
+    // Unknown length: a coat described as long ranks well above one we know nothing about.
+    if (!product.lengthCm || !Number.isFinite(length)) lengthScore = product.cut === 'long' ? 0.7 : UNKNOWN_SCORE;
     else if (length >= filters.minLengthCm) lengthScore = 1;
     else lengthScore = Math.max(0, 1 - (filters.minLengthCm - length) / 30);
   }

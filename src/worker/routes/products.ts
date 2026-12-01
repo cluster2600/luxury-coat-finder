@@ -52,6 +52,8 @@ const searchSchema = z.object({
   shipsToCountry: z.string().optional(),
   platforms: csvArray(),
   strict: z.preprocess(val => val === true || val === 'true' || val === '1', z.boolean()).optional(),
+  gender: z.enum(['men', 'any']).optional(),
+  includeShort: z.preprocess(val => val === true || val === 'true' || val === '1', z.boolean()).optional(),
   sortBy: z.enum(['relevance', 'price_asc', 'price_desc', 'newest', 'oldest', 'discount', 'length_desc', 'material_score']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: intWithDefault(1),
@@ -107,7 +109,7 @@ productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
 
 // Facets for the filter UI. Declared before '/:id' so it is not caught by it.
 productsRoute.get('/facets', async (c) => {
-  const live = 'is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)';
+  const live = "is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')";
   try {
     const [platforms, brands, materials, conditions, sizes] = await Promise.all([
       c.env.DB.prepare(`SELECT platform_id, COUNT(*) as count FROM products WHERE ${live} GROUP BY platform_id`)
@@ -175,6 +177,7 @@ productsRoute.get('/:id/similar', async (c) => {
     const similar = await c.env.DB.prepare(`
       SELECT * FROM products
       WHERE id != ? AND is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
+        AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
         AND (
           (? <> '' AND brand = ?)
           OR (material_cashmere_pct <> 0 AND ? <> 0)
