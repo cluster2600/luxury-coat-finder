@@ -1,252 +1,238 @@
-import type { 
-  Product, 
-  SearchFilters, 
-  SearchResult, 
-  Platform, 
+import type {
+  Product,
+  SearchFilters,
+  SearchResult,
+  Platform,
   ScrapeJob,
   UserPreferences,
   SavedProduct,
+  Alert,
+  Facets,
   ApiResponse,
-  PaginatedResponse 
 } from '../types';
 
 const API_BASE = '/api';
+const TOKEN_KEY = 'lcf_admin_token';
+
+// ---------------------------------------------------------------------------
+// Owner token (single-user tool). Storage can be unavailable (private mode,
+// blocked site data), so every access is guarded.
+// ---------------------------------------------------------------------------
+
+const tokenListeners = new Set<() => void>();
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Ignore: the token simply won't persist.
+  }
+  tokenListeners.forEach(listener => listener());
+}
+
+export function onTokenChange(listener: () => void): () => void {
+  tokenListeners.add(listener);
+  return () => tokenListeners.delete(listener);
+}
+
+export interface ApiResult<T> extends ApiResponse<T> {
+  status: number;
+}
 
 class ApiClient {
-  private baseUrl: string;
-  private defaultHeaders: HeadersInit;
+  constructor(private baseUrl: string = API_BASE) {}
 
-  constructor(baseUrl: string = API_BASE) {
-    this.baseUrl = baseUrl;
-    this.defaultHeaders = {
-      'Content-Type': 'application/json',
-    };
-  }
+  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<ApiResult<T>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
 
-  private async request<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<ApiResponse<T>> {
-    const url = `${this.baseUrl}${endpoint}`;
-    
     try {
-      const response = await fetch(url, {
+      const response = await fetch(`${this.baseUrl}${endpoint}`, {
         ...options,
-        headers: {
-          ...this.defaultHeaders,
-          ...options.headers,
-        },
+        headers: { ...headers, ...(options.headers as Record<string, string> | undefined) },
       });
 
-      const data = await response.json();
+      let body: any = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
 
       if (!response.ok) {
         return {
           data: null,
-          error: data.error || `HTTP ${response.status}: ${response.statusText}`,
+          error: body?.error || `HTTP ${response.status}: ${response.statusText}`,
+          status: response.status,
         };
       }
 
-      return {
-        data: data.data ?? data,
-        error: null,
-        meta: data.meta,
-      };
+      return { data: (body?.data ?? body) as T, error: null, meta: body?.meta, status: response.status };
     } catch (error) {
       return {
         data: null,
         error: error instanceof Error ? error.message : 'Network error',
+        status: 0,
       };
     }
   }
 
-  // Product search
-  async searchProducts(filters: SearchFilters): Promise<ApiResponse<SearchResult>> {
+  // Products -----------------------------------------------------------------
+  async searchProducts(filters: SearchFilters): Promise<ApiResult<SearchResult>> {
     const params = new URLSearchParams();
-    
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== '') {
-        if (Array.isArray(value)) {
-          value.forEach(v => params.append(key, v));
-        } else {
-          params.set(key, String(value));
-        }
+      if (value === undefined || value === null || value === '') return;
+      if (key === 'strict') {
+        if (value) params.set('strict', 'true');
+        return;
+      }
+      if (Array.isArray(value)) {
+        if (value.length > 0) params.set(key, value.join(','));
+      } else {
+        params.set(key, String(value));
       }
     });
-
     return this.request<SearchResult>(`/products/search?${params.toString()}`);
   }
 
-  async getProduct(id: string): Promise<ApiResponse<Product>> {
-    return this.request<Product>(`/products/${id}`);
+  getProduct(id: string) {
+    return this.request<Product>(`/products/${encodeURIComponent(id)}`);
   }
 
-  async getSimilarProducts(id: string, limit: number = 12): Promise<ApiResponse<Product[]>> {
-    return this.request<Product[]>(`/products/${id}/similar?limit=${limit}`);
+  getSimilarProducts(id: string, limit = 12) {
+    return this.request<Product[]>(`/products/${encodeURIComponent(id)}/similar?limit=${limit}`);
   }
 
-  // Platforms
-  async getPlatforms(): Promise<ApiResponse<Platform[]>> {
-    return this.request<Platform[]>('/platforms');
+  getPriceHistory(productId: string) {
+    return this.request<Array<{ price_cents: number; currency: string; recorded_at: string }>>(
+      `/products/${encodeURIComponent(productId)}/price-history`
+    );
   }
 
-  async getPlatform(id: string): Promise<ApiResponse<Platform>> {
-    return this.request<Platform>(`/platforms/${id}`);
+  getFacets() {
+    return this.request<Facets>('/products/facets');
   }
 
-  // Scraping
-  async triggerScrape(platformId: string, query: string, maxPages: number = 10): Promise<ApiResponse<ScrapeJob>> {
+  // Platforms ----------------------------------------------------------------
+  async getPlatforms(): Promise<ApiResult<Platform[]>> {
+    const res = await this.request<Array<Record<string, any>>>('/platforms');
+    return { ...res, data: res.data ? res.data.map(normalisePlatform) : null };
+  }
+
+  // Scraping (owner only) ------------------------------------------------------
+  triggerScrape(platformId: string, query: string, maxPages = 2) {
     return this.request<ScrapeJob>('/scrape', {
       method: 'POST',
       body: JSON.stringify({ platformId, query, maxPages }),
     });
   }
 
-  async getScrapeJobs(platformId?: string, limit: number = 50): Promise<ApiResponse<ScrapeJob[]>> {
+  scrapeDetail(platformId: string, productUrl: string) {
+    return this.request<{ jobId: string; productId: string }>('/scrape/detail', {
+      method: 'POST',
+      body: JSON.stringify({ platformId, productUrl }),
+    });
+  }
+
+  getScrapeJobs(platformId?: string, limit = 50) {
     const params = new URLSearchParams();
     if (platformId) params.set('platformId', platformId);
     params.set('limit', String(limit));
     return this.request<ScrapeJob[]>(`/scrape/jobs?${params.toString()}`);
   }
 
-  async getScrapeJob(id: string): Promise<ApiResponse<ScrapeJob>> {
-    return this.request<ScrapeJob>(`/scrape/jobs/${id}`);
+  // Owner (/api/me) ------------------------------------------------------------
+  getMe() {
+    return this.request<{ authenticated: boolean }>('/me');
   }
 
-  // User preferences (would need auth in real app)
-  async getPreferences(userId: string): Promise<ApiResponse<UserPreferences>> {
-    return this.request<UserPreferences>(`/users/${userId}/preferences`);
+  getPreferences() {
+    return this.request<UserPreferences>('/me/preferences');
   }
 
-  async updatePreferences(userId: string, preferences: Partial<UserPreferences>): Promise<ApiResponse<UserPreferences>> {
-    return this.request<UserPreferences>(`/users/${userId}/preferences`, {
-      method: 'PATCH',
+  updatePreferences(preferences: UserPreferences) {
+    return this.request<UserPreferences>('/me/preferences', {
+      method: 'PUT',
       body: JSON.stringify(preferences),
     });
   }
 
-  // Saved products / Watchlist
-  async getSavedProducts(userId: string): Promise<ApiResponse<SavedProduct[]>> {
-    return this.request<SavedProduct[]>(`/users/${userId}/saved`);
+  getSavedProducts() {
+    return this.request<SavedProduct[]>('/me/saved');
   }
 
-  async saveProduct(userId: string, productId: string, notes?: string): Promise<ApiResponse<SavedProduct>> {
-    return this.request<SavedProduct>(`/users/${userId}/saved`, {
+  saveProduct(productId: string, notes?: string) {
+    return this.request<unknown>('/me/saved', {
       method: 'POST',
       body: JSON.stringify({ productId, notes }),
     });
   }
 
-  async unsaveProduct(userId: string, productId: string): Promise<ApiResponse<{ success: boolean }>> {
-    return this.request<{ success: boolean }>(`/users/${userId}/saved/${productId}`, {
-      method: 'DELETE',
-    });
+  unsaveProduct(productId: string) {
+    return this.request<unknown>(`/me/saved/${encodeURIComponent(productId)}`, { method: 'DELETE' });
   }
 
-  // Price history
-  async getPriceHistory(productId: string): Promise<ApiResponse<Array<{ priceCents: number; currency: string; recordedAt: string }>>> {
-    return this.request(`/products/${productId}/price-history`);
+  getAlerts(limit = 50) {
+    return this.request<Alert[]>(`/me/alerts?limit=${limit}`);
   }
 
-  // Stats
-  async getStats(): Promise<ApiResponse<{
-    totalProducts: number;
-    totalPlatforms: number;
-    lastScrape: string;
-    materialsBreakdown: Record<string, number>;
-  }>> {
-    return this.request('/stats');
+  markAllAlertsRead() {
+    return this.request<unknown>('/me/alerts/read-all', { method: 'POST' });
   }
 
-  // Health check
-  async healthCheck(): Promise<ApiResponse<{ status: string; timestamp: string }>> {
-    return this.request('/health');
+  // Misc -----------------------------------------------------------------------
+  getStats() {
+    return this.request<{
+      overview?: { totalProducts: number; totalPlatforms: number; lastScrape: string | null };
+      [key: string]: unknown;
+    }>('/stats');
   }
+
+  healthCheck() {
+    return this.request<{ status: string; timestamp: string }>('/health');
+  }
+}
+
+/** /api/platforms returns raw D1 rows (snake_case); accept either shape. */
+function normalisePlatform(row: Record<string, any>): Platform {
+  return {
+    id: row.id,
+    name: row.name,
+    displayName: row.displayName ?? row.display_name ?? row.name,
+    baseUrl: row.baseUrl ?? row.base_url,
+    logoUrl: row.logoUrl ?? row.logo_url ?? null,
+    isActive: Boolean(row.isActive ?? row.is_active ?? true),
+    productCount: row.productCount ?? row.product_count,
+  };
 }
 
 export const api = new ApiClient();
 
-// React Query keys for caching
-export const queryKeys = {
-  products: {
-    all: ['products'] as const,
-    search: (filters: SearchFilters) => ['products', 'search', filters] as const,
-    detail: (id: string) => ['products', 'detail', id] as const,
-    similar: (id: string) => ['products', 'similar', id] as const,
-  },
-  platforms: {
-    all: ['platforms'] as const,
-    detail: (id: string) => ['platforms', id] as const,
-  },
-  scrape: {
-    jobs: ['scrape', 'jobs'] as const,
-    job: (id: string) => ['scrape', 'jobs', id] as const,
-  },
-  preferences: (userId: string) => ['preferences', userId] as const,
-  saved: (userId: string) => ['saved', userId] as const,
-  priceHistory: (productId: string) => ['priceHistory', productId] as const,
-  stats: ['stats'] as const,
-};
-
 // Helper to build search URL for sharing
 export function buildSearchUrl(filters: SearchFilters): string {
   const params = new URLSearchParams();
-  
-  if (filters.q) {
-    params.set('q', filters.q);
-  }
-  if (filters.materials.length > 0) {
-    params.set('materials', filters.materials.join(','));
-  }
-  if (filters.excludedColors.length > 0) {
-    params.set('excludedColors', filters.excludedColors.join(','));
-  }
-  if (filters.targetSizeEu) {
-    params.set('sizeEu', filters.targetSizeEu);
-  }
-  if (filters.minLengthCm) {
-    params.set('minLength', String(filters.minLengthCm));
-  }
-  if (filters.maxPriceCents) {
-    params.set('maxPrice', String(filters.maxPriceCents / 100));
-  }
-  if (filters.preferredBrands.length > 0) {
-    params.set('brands', filters.preferredBrands.join(','));
-  }
-  if (filters.preferredConditions.length > 0) {
-    params.set('conditions', filters.preferredConditions.join(','));
-  }
-  if (filters.shipsToCountry) {
-    params.set('shipsTo', filters.shipsToCountry);
-  }
-  if (filters.platforms.length > 0) {
-    params.set('platforms', filters.platforms.join(','));
-  }
-  if (filters.sortBy !== 'relevance') {
-    params.set('sortBy', filters.sortBy);
-  }
-  if (filters.sortOrder !== 'desc') {
-    params.set('sortOrder', filters.sortOrder);
-  }
-  
+  if (filters.q) params.set('q', filters.q);
+  if (filters.materials.length > 0) params.set('materials', filters.materials.join(','));
+  if (filters.excludedColors.length > 0) params.set('excludedColors', filters.excludedColors.join(','));
+  if (filters.targetSizeEu) params.set('sizeEu', filters.targetSizeEu);
+  if (filters.minLengthCm) params.set('minLength', String(filters.minLengthCm));
+  if (filters.maxPriceCents) params.set('maxPrice', String(filters.maxPriceCents / 100));
+  if (filters.preferredBrands.length > 0) params.set('brands', filters.preferredBrands.join(','));
+  if (filters.preferredConditions.length > 0) params.set('conditions', filters.preferredConditions.join(','));
+  if (filters.shipsToCountry) params.set('shipsTo', filters.shipsToCountry);
+  if (filters.platforms.length > 0) params.set('platforms', filters.platforms.join(','));
+  if (filters.strict) params.set('strict', '1');
+  if (filters.sortBy !== 'relevance') params.set('sortBy', filters.sortBy);
+  if (filters.sortOrder !== 'desc') params.set('sortOrder', filters.sortOrder);
   return `${window.location.origin}/search?${params.toString()}`;
-}
-
-// Parse search URL to filters
-export function parseSearchUrl(searchParams: URLSearchParams): Partial<SearchFilters> {
-  return {
-    materials: searchParams.get('materials')?.split(',').filter(Boolean) as SearchFilters['materials'] || [],
-    excludedColors: searchParams.get('excludedColors')?.split(',').filter(Boolean) || [],
-    targetSizeEu: searchParams.get('sizeEu') || '52',
-    minLengthCm: parseInt(searchParams.get('minLength') || '120', 10),
-    maxPriceCents: searchParams.get('maxPrice') ? parseFloat(searchParams.get('maxPrice')!) * 100 : null,
-    preferredBrands: searchParams.get('brands')?.split(',').filter(Boolean) || [],
-    preferredConditions: searchParams.get('conditions')?.split(',').filter(Boolean) || [],
-    shipsToCountry: searchParams.get('shipsTo') || null,
-    platforms: searchParams.get('platforms')?.split(',').filter(Boolean) || [],
-    sortBy: (searchParams.get('sortBy') as SearchFilters['sortBy']) || 'relevance',
-    sortOrder: (searchParams.get('sortOrder') as SearchFilters['sortOrder']) || 'desc',
-    page: 1,
-    limit: 24,
-  };
 }

@@ -8,16 +8,9 @@ interface MainLayoutProps {
   onSearchChange: (value: string) => void;
   onSearch: (query: string) => void;
   savedCount: number;
-  user?: { name: string; avatar?: string } | null;
 }
 
-export const MainLayout = ({
-  searchValue,
-  onSearchChange,
-  onSearch,
-  savedCount,
-  user,
-}: MainLayoutProps) => {
+export const MainLayout = ({ searchValue, onSearchChange, onSearch, savedCount }: MainLayoutProps) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   return (
@@ -27,11 +20,10 @@ export const MainLayout = ({
         onSearchChange={onSearchChange}
         onSearch={onSearch}
         savedCount={savedCount}
-        user={user}
         isMobileMenuOpen={isMobileMenuOpen}
         onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
       />
-      
+
       <main className="flex-1 pt-16 lg:pt-14" id="main-content">
         <Outlet />
       </main>
@@ -39,4 +31,4 @@ export const MainLayout = ({
       <Footer />
     </div>
   );
-}
+};

@@ -1,0 +1,187 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ExternalLink, Heart, Package, X } from 'lucide-react';
+import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
+import { ConfirmationBadges } from './ProductCard';
+import { api } from '../../utils/api';
+import { displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
+import { useOwner } from '../../hooks/useOwner';
+import type { Product } from '../../types';
+
+interface Props {
+  product: Product;
+  onClose: () => void;
+}
+
+export const ProductDetailModal = ({ product, onClose }: Props) => {
+  const owner = useOwner();
+  const [history, setHistory] = useState<Array<{ price_cents: number; currency: string; recorded_at: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const isSaved = owner.savedIds.has(product.id);
+  const materialLabels = getMaterialLabels(product);
+  const source = sourcePrice(product);
+  const platformName = product.platform?.displayName || product.platformId;
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getPriceHistory(product.id).then(res => {
+      if (!cancelled && Array.isArray(res.data)) setHistory(res.data);
+    });
+    return () => { cancelled = true; };
+  }, [product.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const toggleSave = async () => {
+    setBusy(true);
+    try {
+      if (isSaved) await owner.unsave(product.id);
+      else await owner.save(product.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={product.title}
+    >
+      <div
+        className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white animate-slide-up"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex flex-col md:flex-row">
+          <div className="relative md:w-1/2">
+            <div className="aspect-[3/4] bg-luxury-100">
+              {product.imageUrls?.[0] || product.thumbnailUrl ? (
+                <img src={product.imageUrls?.[0] || product.thumbnailUrl || ''} alt={product.title} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full items-center justify-center">
+                  <Package className="h-12 w-12 text-luxury-300" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-y-auto p-6 md:w-1/2 md:p-8">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <Badge variant="luxury" className="mb-2">{platformName}</Badge>
+                <h2 className="font-serif text-2xl font-normal text-luxury-950">{product.title}</h2>
+                {product.brand && <p className="mt-1 text-luxury-500">{product.brand}</p>}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-2 text-luxury-400 hover:bg-luxury-100 hover:text-luxury-700"
+                aria-label="Close"
+              >
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            <div className="mb-6">
+              <div className="flex items-baseline gap-4">
+                <span className="font-serif text-3xl font-semibold text-luxury-950">{displayPrice(product)}</span>
+                {product.formattedOriginalPrice && product.discountLabel && (
+                  <>
+                    <span className="text-xl text-luxury-400 line-through">{product.formattedOriginalPrice}</span>
+                    <Badge variant="danger">{product.discountLabel}</Badge>
+                  </>
+                )}
+              </div>
+              {source && <p className="mt-1 text-sm text-luxury-500">Listed at {source} on {platformName}</p>}
+            </div>
+
+            {materialLabels.length > 0 && (
+              <div className="mb-6">
+                <h3 className="mb-3 text-sm font-medium text-luxury-700">Composition</h3>
+                <div className="flex flex-wrap gap-2">
+                  {materialLabels.map(label => (
+                    <Badge key={label} variant="material">{label}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mb-4 grid grid-cols-2 gap-4 border-t border-luxury-200 pt-6">
+              <Spec label="Size" value={product.sizeEu ? `EU ${product.sizeEu}` : 'Unknown'} />
+              <Spec label="Length" value={product.lengthCm ? `${product.lengthCm} cm` : 'Unknown'} />
+              {product.chestCm ? <Spec label="Chest" value={`${product.chestCm} cm`} /> : null}
+              {product.colorPrimary ? <Spec label="Colour" value={product.colorPrimary} /> : null}
+              {product.condition ? <Spec label="Condition" value={product.condition} /> : null}
+            </div>
+            <div className="mb-6 flex flex-wrap gap-2">
+              <ConfirmationBadges product={product} size="md" />
+              {product.isCoat === false && <Badge variant="danger">may not be a coat</Badge>}
+            </div>
+
+            {history.length > 1 && (
+              <div className="mb-6 border-t border-luxury-200 pt-6">
+                <h3 className="mb-3 text-sm font-medium text-luxury-700">Price history</h3>
+                <ul className="space-y-1 text-sm text-luxury-600">
+                  {history.slice(0, 8).map(h => (
+                    <li key={h.recorded_at} className="flex justify-between">
+                      <span>{formatDate(h.recorded_at)}</span>
+                      <span className="font-medium text-luxury-800">{formatPrice(h.price_cents, h.currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3 border-t border-luxury-200 pt-6">
+              <Button size="lg" asChild className="flex-1 sm:flex-none">
+                <a href={product.url} target="_blank" rel="noopener noreferrer" className="gap-2">
+                  <ExternalLink className="h-5 w-5" />
+                  View on {platformName}
+                </a>
+              </Button>
+              {owner.authenticated ? (
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="flex-1 gap-2 sm:flex-none"
+                  onClick={toggleSave}
+                  loading={busy}
+                  aria-pressed={isSaved}
+                >
+                  <Heart className="h-5 w-5" fill={isSaved ? 'currentColor' : 'none'} />
+                  {isSaved ? 'Saved' : 'Save'}
+                </Button>
+              ) : (
+                <Link to="/preferences" className="self-center text-sm text-luxury-500 underline-offset-2 hover:underline">
+                  Enter your access token to save coats
+                </Link>
+              )}
+            </div>
+
+            {product.sellerLocation && (
+              <p className="mt-6 border-t border-luxury-200 pt-6 text-sm text-luxury-500">
+                Seller location: {product.sellerLocation}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Spec = ({ label, value }: { label: string; value: string }) => (
+  <div className="rounded-xl bg-luxury-50 p-3">
+    <p className="text-xs uppercase tracking-wide text-luxury-500">{label}</p>
+    <p className="font-semibold text-luxury-900">{value}</p>
+  </div>
+);
+
+export default ProductDetailModal;

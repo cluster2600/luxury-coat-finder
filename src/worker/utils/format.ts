@@ -56,7 +56,10 @@ function normaliseRow(product: ProductData): Record<string, any> {
     priceOriginalCents: read('priceOriginalCents', 'price_original_cents', null),
     priceCurrentCents: read('priceCurrentCents', 'price_current_cents', null),
     priceCurrency: read('priceCurrency', 'price_currency', 'EUR'),
+    priceChfCents: read('priceChfCents', 'price_chf_cents', null),
     discountPct: read('discountPct', 'discount_pct', 0) ?? 0,
+    isCoat: read('isCoat', 'is_coat', null),
+    enrichedAt: read('enrichedAt', 'enriched_at', null),
 
     condition: p.condition ?? null,
     conditionNotes: read('conditionNotes', 'condition_notes', null),
@@ -97,22 +100,32 @@ function parseJsonArray(value: unknown): string[] {
 export function formatProductResponse(product: ProductData): Record<string, any> {
   const p = normaliseRow(product);
 
+  // A negative share means "mentioned, percentage unknown" (see MATERIAL_PRESENT_UNKNOWN).
   const materialLabels: string[] = [];
-  if (p.materialVicunaPct > 0) materialLabels.push(`Vicuña ${p.materialVicunaPct}%`);
-  if (p.materialCashmerePct > 0) materialLabels.push(`Cashmere ${p.materialCashmerePct}%`);
-  if (p.materialAlpacaPct > 0) materialLabels.push(`Alpaca ${p.materialAlpacaPct}%`);
-  if (p.materialCamelHairPct > 0) materialLabels.push(`Camel Hair ${p.materialCamelHairPct}%`);
-  if (p.materialWoolPct > 0) materialLabels.push(`Wool ${p.materialWoolPct}%`);
-  if (p.materialSilkPct > 0) materialLabels.push(`Silk ${p.materialSilkPct}%`);
+  const label = (name: string, pct: number) => {
+    if (pct > 0) materialLabels.push(`${name} ${pct}%`);
+    else if (pct < 0) materialLabels.push(name);
+  };
+  label('Vicuña', p.materialVicunaPct);
+  label('Cashmere', p.materialCashmerePct);
+  label('Alpaca', p.materialAlpacaPct);
+  label('Camel Hair', p.materialCamelHairPct);
+  label('Wool', p.materialWoolPct);
+  label('Silk', p.materialSilkPct);
   const otherMaterials = parseJsonArray(p.materialOther);
   materialLabels.push(...otherMaterials);
 
   const imageUrls = parseJsonArray(p.imageUrls);
   const shipsTo = parseJsonArray(p.shipsTo);
 
-  const discount = p.priceOriginalCents && p.priceCurrentCents
+  const discount = p.priceOriginalCents && p.priceCurrentCents && p.priceOriginalCents > p.priceCurrentCents
     ? Math.round(((p.priceOriginalCents - p.priceCurrentCents) / p.priceOriginalCents) * 100)
     : 0;
+  // Original price in CHF, using the same rate as the current price.
+  const chfOriginal = p.priceChfCents && p.priceOriginalCents && p.priceCurrentCents
+    ? Math.round(p.priceOriginalCents * (p.priceChfCents / p.priceCurrentCents))
+    : null;
+  const isCoat = p.isCoat === null || p.isCoat === undefined ? null : Boolean(p.isCoat);
 
   return {
     id: p.id,
@@ -182,9 +195,18 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     colorScore: p.colorScore,
     totalScore: p.totalScore,
 
-    // Computed
-    formattedPrice: formatPrice(p.priceCurrentCents, p.priceCurrency),
-    formattedOriginalPrice: p.priceOriginalCents ? formatPrice(p.priceOriginalCents, p.priceCurrency) : null,
+    priceChfCents: p.priceChfCents,
+    isCoat,
+    sizeConfirmed: Boolean(p.sizeEu),
+    lengthConfirmed: p.lengthCm !== null && p.lengthCm !== undefined,
+    enrichedAt: p.enrichedAt,
+
+    // Computed. Prices are shown in CHF; the listing's own price stays available.
+    formattedPrice: p.priceChfCents !== null && p.priceChfCents !== undefined
+      ? formatPrice(p.priceChfCents, 'CHF')
+      : formatPrice(p.priceCurrentCents, p.priceCurrency),
+    formattedOriginalPrice: discount > 0 && chfOriginal ? formatPrice(chfOriginal, 'CHF') : null,
+    formattedSourcePrice: formatPrice(p.priceCurrentCents, p.priceCurrency),
     discountLabel: discount > 0 ? `-${discount}%` : '',
     materialLabels,
     matchesCriteria: p.totalScore > 0.5,
@@ -194,7 +216,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
 export function formatPrice(cents: number | null, currency: string = 'EUR'): string {
   if (cents === null || cents === undefined) return 'Price on request';
 
-  const formatter = new Intl.NumberFormat('en-US', {
+  const formatter = new Intl.NumberFormat('de-CH', {
     style: 'currency',
     currency,
     minimumFractionDigits: 0,

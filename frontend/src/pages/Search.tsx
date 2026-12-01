@@ -8,16 +8,12 @@ import {
   X,
   Filter,
   Package,
-  Heart,
-  Share2,
-  ExternalLink,
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
 import { SearchFilters as SearchFiltersPanel } from '../components/search/SearchFilters';
-import { ProductCard, ProductGrid } from '../components/product/ProductCard';
+import { ProductGrid } from '../components/product/ProductCard';
+import { ProductDetailModal } from '../components/product/ProductDetailModal';
 import { DEFAULT_FILTERS, useSearch } from '../hooks/useSearch';
-import { formatPrice } from '../utils/format';
 import type { MaterialType, Product, SearchFilters, SortBy } from '../types';
 
 const VIEW_MODES = ['grid', 'list'] as const;
@@ -50,6 +46,7 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
     preferredConditions: csv(searchParams.get('conditions')),
     shipsToCountry: searchParams.get('shipsTo') || null,
     platforms: csv(searchParams.get('platforms')),
+    strict: ['1', 'true'].includes(searchParams.get('strict') || ''),
     sortBy: (searchParams.get('sortBy') as SortBy) || DEFAULT_FILTERS.sortBy,
     sortOrder: searchParams.get('sortOrder') === 'asc' ? 'asc' : 'desc',
     page: 1,
@@ -139,6 +136,7 @@ export const Search = () => {
     (filters.preferredBrands?.length ?? 0) +
     (filters.preferredConditions?.length ?? 0) +
     (filters.platforms?.length ?? 0) +
+    (filters.strict ? 1 : 0) +
     (filters.maxPriceCents ? 1 : 0);
 
   if (!hasSearched && !isLoading) {
@@ -220,6 +218,17 @@ export const Search = () => {
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-luxury-400" />
               </div>
+
+              {/* Strict mode */}
+              <label className="flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-luxury-300 bg-white px-3 text-sm text-luxury-800">
+                <input
+                  type="checkbox"
+                  checked={filters.strict}
+                  onChange={e => search({ strict: e.target.checked, page: 1 })}
+                  className="h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
+                />
+                Only confirmed size &amp; length
+              </label>
 
               {/* Mobile filters */}
               <Button
@@ -309,8 +318,9 @@ export const Search = () => {
                 </div>
                 <h3 className="mb-2 font-serif text-2xl font-normal text-luxury-900">No coats found</h3>
                 <p className="mx-auto mb-6 max-w-md text-luxury-500">
-                  Try broadening your material selection, raising your maximum price, or lowering
-                  the length requirement.
+                  {filters.strict
+                    ? 'Few listings state a verified size and length. Turn off "Only confirmed size & length" to see likely matches too.'
+                    : 'Try broadening your material selection, raising your maximum price, or lowering the length requirement.'}
                 </p>
                 <Button variant="outline" onClick={handleClear}>
                   <X className="mr-2 h-4 w-4" />
@@ -325,153 +335,6 @@ export const Search = () => {
       {selectedProduct && (
         <ProductDetailModal product={selectedProduct} onClose={() => setSelectedProduct(null)} />
       )}
-    </div>
-  );
-};
-
-interface ProductDetailModalProps {
-  product: Product;
-  onClose: () => void;
-}
-
-const ProductDetailModal = ({ product, onClose }: ProductDetailModalProps) => {
-  const materialLabels = [
-    product.materialVicunaPct > 0 && `Vicuña ${product.materialVicunaPct}%`,
-    product.materialCashmerePct > 0 && `Cashmere ${product.materialCashmerePct}%`,
-    product.materialAlpacaPct > 0 && `Alpaca ${product.materialAlpacaPct}%`,
-    product.materialCamelHairPct > 0 && `Camel Hair ${product.materialCamelHairPct}%`,
-    product.materialWoolPct > 0 && `Wool ${product.materialWoolPct}%`,
-    product.materialSilkPct > 0 && `Silk ${product.materialSilkPct}%`,
-  ].filter(Boolean) as string[];
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-    >
-      <div
-        className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white animate-slide-up"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="flex flex-col md:flex-row">
-          <div className="relative md:w-1/2">
-            <div className="aspect-[3/4] bg-luxury-100">
-              {product.imageUrls?.[0] ? (
-                <img src={product.imageUrls[0]} alt={product.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full items-center justify-center">
-                  <Package className="h-12 w-12 text-luxury-300" />
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-y-auto p-6 md:w-1/2 md:p-8">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <Badge variant="luxury" className="mb-2">
-                  {product.platform?.displayName || product.platformId}
-                </Badge>
-                <h2 className="font-serif text-2xl font-normal text-luxury-950">{product.title}</h2>
-                {product.brand && <p className="mt-1 text-luxury-500">{product.brand}</p>}
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-2 text-luxury-400 hover:bg-luxury-100 hover:text-luxury-700"
-                aria-label="Close"
-              >
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-
-            <div className="mb-6 flex items-baseline gap-4">
-              <span className="font-serif text-3xl font-semibold text-luxury-950">
-                {formatPrice(product.priceCurrentCents, product.priceCurrency)}
-              </span>
-              {product.priceOriginalCents && product.priceCurrentCents && product.priceOriginalCents > product.priceCurrentCents && (
-                <>
-                  <span className="text-xl text-luxury-400 line-through">
-                    {formatPrice(product.priceOriginalCents, product.priceCurrency)}
-                  </span>
-                  <Badge variant="danger">
-                    -{Math.round(((product.priceOriginalCents - product.priceCurrentCents) / product.priceOriginalCents) * 100)}%
-                  </Badge>
-                </>
-              )}
-            </div>
-
-            {materialLabels.length > 0 && (
-              <div className="mb-6">
-                <h3 className="mb-3 text-sm font-medium text-luxury-700">Composition</h3>
-                <div className="flex flex-wrap gap-2">
-                  {materialLabels.map(label => (
-                    <Badge key={label} variant="material">{label}</Badge>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="mb-6 grid grid-cols-2 gap-4 border-t border-luxury-200 pt-6">
-              {product.sizeEu && (
-                <div className="rounded-xl bg-luxury-50 p-3">
-                  <p className="text-xs uppercase tracking-wide text-luxury-500">Size</p>
-                  <p className="font-semibold text-luxury-900">EU {product.sizeEu}</p>
-                </div>
-              )}
-              {product.lengthCm && (
-                <div className="rounded-xl bg-luxury-50 p-3">
-                  <p className="text-xs uppercase tracking-wide text-luxury-500">Length</p>
-                  <p className="font-semibold text-luxury-900">{product.lengthCm} cm</p>
-                </div>
-              )}
-              {product.chestCm && (
-                <div className="rounded-xl bg-luxury-50 p-3">
-                  <p className="text-xs uppercase tracking-wide text-luxury-500">Chest</p>
-                  <p className="font-semibold text-luxury-900">{product.chestCm} cm</p>
-                </div>
-              )}
-              {product.condition && (
-                <div className="rounded-xl bg-luxury-50 p-3">
-                  <p className="text-xs uppercase tracking-wide text-luxury-500">Condition</p>
-                  <p className="font-semibold text-luxury-900">{product.condition}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-3 border-t border-luxury-200 pt-6">
-              <Button size="lg" asChild className="flex-1 sm:flex-none">
-                <a href={product.url} target="_blank" rel="noopener noreferrer" className="gap-2">
-                  <ExternalLink className="h-5 w-5" />
-                  View on {product.platform?.displayName || product.platformId}
-                </a>
-              </Button>
-              <Button variant="outline" size="lg" className="flex-1 gap-2 sm:flex-none">
-                <Heart className="h-5 w-5" />
-                Save
-              </Button>
-              <Button variant="ghost" size="lg" className="flex-1 gap-2 sm:flex-none">
-                <Share2 className="h-5 w-5" />
-                Share
-              </Button>
-            </div>
-
-            {product.sellerLocation && (
-              <div className="mt-6 border-t border-luxury-200 pt-6">
-                <p className="text-sm text-luxury-500">Ships from: {product.sellerLocation}</p>
-                {Array.isArray(product.shipsTo) && product.shipsTo.length > 0 && (
-                  <p className="mt-1 text-sm text-luxury-500">
-                    Ships to: {product.shipsTo.slice(0, 5).join(', ')}
-                    {product.shipsTo.length > 5 ? '…' : ''}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
     </div>
   );
 };

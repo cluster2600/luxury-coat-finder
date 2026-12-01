@@ -1,58 +1,109 @@
 import { useState } from 'react';
-import { Image, X } from 'lucide-react';
+import { Image } from 'lucide-react';
 import { Card, CardContent, CardFooter } from '../ui/Card';
 import { Button } from '../ui/Button';
-import { Badge, MaterialBadge, ScoreBadge } from '../ui/Badge';
-import { formatPrice, formatRelativeTime, getMaterialLabels, getConditionColor, truncate } from '../../utils/format';
-import { cn } from '../../utils/format';
+import { Badge, ScoreBadge } from '../ui/Badge';
+import {
+  displayPrice,
+  sourcePrice,
+  formatRelativeTime,
+  getMaterialLabels,
+  getConditionColor,
+  truncate,
+  cn,
+} from '../../utils/format';
+import { useOwner } from '../../hooks/useOwner';
 import type { Product, ProductCardProps } from '../../types';
 
-export const ProductCard = ({ 
-  product, 
-  isSaved = false, 
-  onSave, 
-  onUnsave, 
-  onClick, 
-  variant = 'default' 
+const HEART_PATH =
+  'M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z';
+
+/** "size unconfirmed" / "length unconfirmed" chips for listings we couldn't verify. */
+export const ConfirmationBadges = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
+  const sizeUnknown = product.sizeConfirmed === false;
+  const lengthUnknown = product.lengthConfirmed === false;
+  if (!sizeUnknown && !lengthUnknown) return null;
+  return (
+    <>
+      {sizeUnknown && (
+        <Badge variant="warning" size={size} title="The listing does not state a size we could verify">
+          size unconfirmed
+        </Badge>
+      )}
+      {lengthUnknown && (
+        <Badge variant="warning" size={size} title="The listing does not state a length we could verify">
+          length unconfirmed
+        </Badge>
+      )}
+    </>
+  );
+};
+
+export const ProductCard = ({
+  product,
+  isSaved = false,
+  onSave,
+  onUnsave,
+  onClick,
+  variant = 'default',
 }: ProductCardProps) => {
   const [imageError, setImageError] = useState(false);
   const [hovered, setHovered] = useState(false);
-  
-  const materialLabels = getMaterialLabels(product);
-  const primaryMaterial = materialLabels[0]?.split(' ')[0].toLowerCase() || '';
-  const conditionColor = getConditionColor(product.condition);
-  
-  const handleImageClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onClick?.(product);
-  };
+  const [busy, setBusy] = useState(false);
 
-  const handleSaveClick = (e: React.MouseEvent) => {
+  const materialLabels = getMaterialLabels(product);
+  const conditionColor = getConditionColor(product.condition);
+  const canSave = Boolean(onSave && onUnsave);
+  const price = displayPrice(product);
+  const source = sourcePrice(product);
+
+  const handleSaveClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    if (isSaved) {
-      onUnsave?.(product.id);
-    } else {
-      onSave?.(product.id);
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (isSaved) await onUnsave?.(product.id);
+      else await onSave?.(product.id);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const discount = product.priceOriginalCents && product.priceCurrentCents 
+  const discount = product.priceOriginalCents && product.priceCurrentCents
     ? Math.round(((product.priceOriginalCents - product.priceCurrentCents) / product.priceOriginalCents) * 100)
     : 0;
 
   const imageUrl = product.thumbnailUrl || product.imageUrls?.[0] || '/placeholder-coat.svg';
 
+  const heart = canSave && (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={handleSaveClick}
+      disabled={busy}
+      className={cn(
+        variant === 'compact' ? '' : 'p-1.5 bg-white/90 backdrop-blur-sm',
+        isSaved ? 'text-red-500' : 'text-luxury-400 hover:text-red-500'
+      )}
+      aria-label={isSaved ? 'Remove from saved' : 'Save'}
+      aria-pressed={isSaved}
+    >
+      <svg className={cn(variant === 'compact' ? 'w-4 h-4' : 'w-5 h-5', isSaved ? 'fill-current' : '')} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={HEART_PATH} />
+      </svg>
+    </Button>
+  );
+
   if (variant === 'compact') {
     return (
-      <div 
+      <div
         className="flex gap-4 p-3 hover:bg-luxury-50 rounded-lg transition-colors cursor-pointer"
         onClick={() => onClick?.(product)}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
+        role="listitem"
       >
         <div className="relative w-20 h-20 flex-shrink-0 rounded-lg overflow-hidden bg-luxury-100">
-          {!imageError && (
+          {!imageError ? (
             <img
               src={imageUrl}
               alt={product.title}
@@ -60,8 +111,7 @@ export const ProductCard = ({
               onError={() => setImageError(true)}
               loading="lazy"
             />
-          )}
-          {imageError && (
+          ) : (
             <div className="w-full h-full flex items-center justify-center bg-luxury-100">
               <Image className="w-8 h-8 text-luxury-400" />
             </div>
@@ -77,27 +127,20 @@ export const ProductCard = ({
             <h4 className="font-medium text-luxury-900 truncate">{product.title}</h4>
             <p className="text-sm text-luxury-500 truncate">{product.brand}</p>
             <div className="flex flex-wrap gap-1 mt-1">
-              {materialLabels.slice(0, 2).map((label, i) => (
-                <Badge key={i} variant="material" size="sm">{label}</Badge>
+              {materialLabels.slice(0, 2).map(label => (
+                <Badge key={label} variant="material" size="sm">{label}</Badge>
               ))}
-              {materialLabels.length > 2 && (
-                <Badge variant="default" size="sm">+{materialLabels.length - 2}</Badge>
-              )}
+              {product.sizeEu && <Badge size="sm">EU {product.sizeEu}</Badge>}
+              {product.lengthCm && <Badge size="sm">{product.lengthCm} cm</Badge>}
+              <ConfirmationBadges product={product} />
             </div>
           </div>
           <div className="flex items-center justify-between mt-2">
-            <span className="font-semibold text-luxury-900">{formatPrice(product.priceCurrentCents, product.priceCurrency)}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleSaveClick}
-              className={isSaved ? 'text-red-500' : 'text-luxury-400 hover:text-red-500'}
-              aria-label={isSaved ? 'Remove from saved' : 'Save'}
-            >
-              <svg className={cn('w-4 h-4', isSaved ? 'fill-current' : '')} stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-              </svg>
-            </Button>
+            <span className="font-semibold text-luxury-900">
+              {price}
+              {source && <span className="ml-2 text-xs font-normal text-luxury-400">{source}</span>}
+            </span>
+            {heart}
           </div>
         </div>
       </div>
@@ -105,64 +148,40 @@ export const ProductCard = ({
   }
 
   return (
-    <Card 
-      variant="elevated" 
-      hover 
+    <Card
+      variant="elevated"
+      hover
       className="group flex flex-col h-full"
       onClick={() => onClick?.(product)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      role="listitem"
     >
       <div className="relative aspect-[3/4] overflow-hidden rounded-t-xl bg-luxury-100">
-        {!imageError && (
+        {!imageError ? (
           <img
             src={imageUrl}
             alt={product.title}
-            className={cn(
-              'w-full h-full object-cover transition-transform duration-500',
-              hovered && 'scale-105'
-            )}
+            className={cn('w-full h-full object-cover transition-transform duration-500', hovered && 'scale-105')}
             onError={() => setImageError(true)}
             loading="lazy"
           />
-        )}
-        {imageError && (
+        ) : (
           <div className="w-full h-full flex items-center justify-center bg-luxury-100">
             <Image className="w-16 h-16 text-luxury-300" />
           </div>
         )}
 
-        {/* Badges overlay */}
         <div className="absolute top-3 left-3 right-3 flex flex-col gap-1.5">
           <div className="flex justify-between">
             <div className="flex gap-1.5">
-              {discount > 0 && (
-                <Badge variant="danger" size="sm">-{discount}%</Badge>
-              )}
-              {product.materialVicunaPct > 0 && (
-                <Badge variant="gold" size="sm" dot>Vicuña {product.materialVicunaPct}%</Badge>
-              )}
-              {product.materialCashmerePct > 0 && product.materialCashmerePct >= 50 && (
-                <Badge variant="material" size="sm" dot>Cashmere {product.materialCashmerePct}%</Badge>
+              {discount > 0 && <Badge variant="danger" size="sm">-{discount}%</Badge>}
+              {(product.materialVicunaPct > 0 || product.materialVicunaPct === -1) && (
+                <Badge variant="gold" size="sm" dot>Vicuña</Badge>
               )}
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className={cn(
-                'p-1.5 bg-white/90 backdrop-blur-sm',
-                isSaved ? 'text-red-500' : 'text-luxury-400 hover:text-red-500'
-              )}
-              onClick={handleSaveClick}
-              aria-label={isSaved ? 'Remove from saved' : 'Save to watchlist'}
-            >
-              <svg className={cn('w-5 h-5', isSaved ? 'fill-current' : '')} stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-              </svg>
-            </Button>
+            {heart}
           </div>
-          
-          {/* Platform badge */}
           <div className="flex justify-end">
             <Badge variant="luxury" size="sm" className="px-2 py-1">
               {product.platform?.displayName || product.platformId}
@@ -170,7 +189,6 @@ export const ProductCard = ({
           </div>
         </div>
 
-        {/* Condition badge bottom */}
         {product.condition && (
           <div className="absolute bottom-3 left-3">
             <Badge variant="default" size="sm" className={conditionColor}>
@@ -185,95 +203,62 @@ export const ProductCard = ({
           <h3 className="font-serif text-lg font-semibold text-luxury-900 line-clamp-2 group-hover:text-luxury-700 transition-colors">
             {product.title}
           </h3>
-          {product.brand && (
-            <p className="text-sm text-luxury-500 mt-1 truncate">{product.brand}</p>
-          )}
+          {product.brand && <p className="text-sm text-luxury-500 mt-1 truncate">{product.brand}</p>}
         </div>
 
-        {/* Material badges */}
         <div className="flex flex-wrap gap-1.5 mb-3">
-          {materialLabels.slice(0, 3).map((label, i) => (
-            <MaterialBadge key={i} material={label.split(' ')[0]} percentage={parseInt(label.split(' ')[1]?.replace('%', '') || '0')} size="sm" />
+          {materialLabels.slice(0, 3).map(label => (
+            <Badge key={label} variant="material" size="sm">{label}</Badge>
           ))}
           {materialLabels.length > 3 && (
             <Badge variant="default" size="sm">+{materialLabels.length - 3} more</Badge>
           )}
         </div>
 
-        {/* Specs */}
-        <div className="flex flex-wrap items-center gap-3 text-sm text-luxury-600 mb-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-luxury-600 mb-3">
           {product.sizeEu && (
-            <span className="flex items-center gap-1 px-2 py-1 bg-luxury-100 rounded-full">
-              <span className="font-medium">EU {product.sizeEu}</span>
-            </span>
+            <span className="px-2 py-1 bg-luxury-100 rounded-full font-medium">EU {product.sizeEu}</span>
           )}
           {product.lengthCm && (
-            <span className="flex items-center gap-1">
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
-              </svg>
-              {product.lengthCm}cm
-            </span>
+            <span className="px-2 py-1 bg-luxury-100 rounded-full font-medium">{product.lengthCm} cm</span>
           )}
-          {product.totalScore > 0 && (
-            <ScoreBadge score={product.totalScore} label="Match" size="sm" />
-          )}
+          <ConfirmationBadges product={product} />
+          {product.totalScore > 0 && <ScoreBadge score={product.totalScore} label="Match" size="sm" />}
         </div>
       </CardContent>
 
       <CardFooter className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="font-serif text-xl font-semibold text-luxury-900">
-            {formatPrice(product.priceCurrentCents, product.priceCurrency)}
-          </span>
-          {product.priceOriginalCents && product.priceCurrentCents != null && product.priceOriginalCents > product.priceCurrentCents && (
-            <span className="text-sm text-luxury-400 line-through">
-              {formatPrice(product.priceOriginalCents, product.priceCurrency)}
-            </span>
-          )}
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2">
+            <span className="font-serif text-xl font-semibold text-luxury-900">{price}</span>
+            {product.formattedOriginalPrice && discount > 0 && (
+              <span className="text-sm text-luxury-400 line-through">{product.formattedOriginalPrice}</span>
+            )}
+          </div>
+          {source && <span className="text-xs text-luxury-400">{source} on {product.platform?.displayName || product.platformId}</span>}
         </div>
-        
+
         <div className="flex items-center gap-2 text-xs text-luxury-500">
-          {product.sellerLocation && (
-            <span className="flex items-center gap-1">
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              {truncate(product.sellerLocation, 20)}
-            </span>
-          )}
-          {product.listedAt && (
-            <span className="flex items-center gap-1">
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              {formatRelativeTime(product.listedAt)}
-            </span>
-          )}
+          {product.sellerLocation && <span>{truncate(product.sellerLocation, 20)}</span>}
+          {product.listedAt && <span>{formatRelativeTime(product.listedAt)}</span>}
         </div>
       </CardFooter>
     </Card>
   );
 };
 
-export const ProductGrid = ({ 
-  products, 
-  onProductClick, 
-  onSave, 
-  onUnsave, 
-  savedIds = new Set<string>(),
+export const ProductGrid = ({
+  products,
+  onProductClick,
   variant = 'default',
-  columns = { base: 1, sm: 2, lg: 3, xl: 4 }
 }: {
   products: Product[];
   onProductClick?: (product: Product) => void;
-  onSave?: (id: string) => void;
-  onUnsave?: (id: string) => void;
-  savedIds?: Set<string>;
   variant?: ProductCardProps['variant'];
-  columns?: Record<string, number>;
 }) => {
+  const owner = useOwner();
+  const canSave = owner.authenticated === true;
+
   if (products.length === 0) {
     return (
       <div className="col-span-full py-16 text-center">
@@ -287,27 +272,23 @@ export const ProductGrid = ({
   }
 
   return (
-    <div 
+    <div
       className={cn(
         'grid gap-6',
-        'grid-cols-1',
-        columns.sm && 'sm:grid-cols-2',
-        columns.lg && 'lg:grid-cols-3',
-        columns.xl && 'xl:grid-cols-4'
+        variant === 'compact' ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
       )}
       role="list"
       aria-label="Coat listings"
     >
-      {products.map((product, index) => (
+      {products.map(product => (
         <ProductCard
           key={product.id}
           product={product}
-          isSaved={savedIds.has(product.id)}
-          onSave={onSave}
-          onUnsave={onUnsave}
+          isSaved={owner.savedIds.has(product.id)}
+          onSave={canSave ? owner.save : undefined}
+          onUnsave={canSave ? owner.unsave : undefined}
           onClick={onProductClick}
           variant={variant}
-          style={{ animationDelay: `${index * 50}ms` }}
         />
       ))}
     </div>

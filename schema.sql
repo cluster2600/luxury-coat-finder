@@ -1,5 +1,7 @@
 -- Luxury Coat Finder Database Schema
--- Run with: wrangler d1 execute luxury-coat-finder --local --file=schema.sql
+-- Fresh database: run this file, then the migrations:
+--   npx wrangler d1 execute luxury-coat-finder --local --file=schema.sql
+--   npx wrangler d1 migrations apply luxury-coat-finder --local
 
 -- Platforms table - all resale platforms we scrape
 CREATE TABLE IF NOT EXISTS platforms (
@@ -214,9 +216,9 @@ CREATE TABLE IF NOT EXISTS material_keywords (
 -- Insert default platforms
 INSERT OR IGNORE INTO platforms (id, name, display_name, base_url, search_url_template, logo_url, is_active, scrape_priority, rate_limit_rpm, requires_browser, selector_config) VALUES
 -- Major luxury resale platforms
-('vestiaire', 'vestiaire', 'Vestiaire Collective', 'https://www.vestiairecollective.com', 'https://www.vestiairecollective.com/search/?search=1&q={query}', 'https://cdn-images.vestiairecollective.com/logo.svg', 1, 1, 20, 1, '{"productCard": ".product-card", "title": ".product-card__title", "price": ".product-card__price", "brand": ".product-card__brand", "image": ".product-card__image img", "link": ".product-card__link", "condition": ".product-card__condition", "location": ".product-card__location"}'),
+('vestiaire', 'vestiaire', 'Vestiaire Collective', 'https://www.vestiairecollective.com', 'https://www.vestiairecollective.com/search/?search=1&q={query}', 'https://cdn-images.vestiairecollective.com/logo.svg', 1, 1, 20, 1, '{"productCard":"a[data-cy^=\"catalog__productCard__\"]"}'),
 ('therealreal', 'therealreal', 'The RealReal', 'https://www.therealreal.com', 'https://www.therealreal.com/search?keywords={query}', 'https://www.therealreal.com/assets/logo.svg', 1, 1, 15, 1, '{"productCard": ".product-card", "title": ".product-card__name", "price": ".product-card__price", "brand": ".product-card__designer", "image": ".product-card__image img", "link": ".product-card__link", "condition": ".product-card__condition"}'),
-('grailed', 'grailed', 'Grailed', 'https://www.grailed.com', 'https://www.grailed.com/search?q={query}', 'https://grailed.com/assets/logo.svg', 1, 1, 20, 1, '{"productCard": ".feed-item", "title": ".feed-item__title", "price": ".feed-item__price", "brand": ".feed-item__designer", "image": ".feed-item__image img", "link": ".feed-item__link", "condition": ".feed-item__condition", "size": ".feed-item__size"}'),
+('grailed', 'grailed', 'Grailed', 'https://www.grailed.com', 'https://www.grailed.com/search?q={query}', 'https://grailed.com/assets/logo.svg', 1, 1, 20, 1, '{"productCard":"div[class*=\"UserItem_root__\"]"}'),
 ('rebag', 'rebag', 'Rebag', 'https://www.rebag.com', 'https://www.rebag.com/search?q={query}', 'https://www.rebag.com/logo.svg', 1, 2, 20, 1, '{}'),
 ('fashionphile', 'fashionphile', 'Fashionphile', 'https://www.fashionphile.com', 'https://www.fashionphile.com/search?q={query}', 'https://www.fashionphile.com/logo.svg', 1, 2, 15, 1, '{}'),
 ('tradesy', 'tradesy', 'Tradesy', 'https://www.tradesy.com', 'https://www.tradesy.com/search?q={query}', 'https://www.tradesy.com/logo.svg', 1, 2, 20, 1, '{}'),
@@ -227,7 +229,7 @@ INSERT OR IGNORE INTO platforms (id, name, display_name, base_url, search_url_te
 ('ebay', 'ebay', 'eBay Luxury', 'https://www.ebay.com', 'https://www.ebay.com/sch/i.html?_nkw={query}&LH_ItemCondition=3000', 'https://www.ebay.com/logo.svg', 1, 3, 30, 0, '{}'),
 ('poshmark', 'poshmark', 'Poshmark', 'https://poshmark.com', 'https://poshmark.com/search?query={query}', 'https://poshmark.com/logo.svg', 1, 3, 20, 1, '{}'),
 ('depop', 'depop', 'Depop', 'https://depop.com', 'https://depop.com/search?q={query}', 'https://depop.com/logo.svg', 1, 3, 20, 1, '{}'),
-('vinted', 'vinted', 'Vinted', 'https://www.vinted.com', 'https://www.vinted.com/catalog?search_text={query}', 'https://www.vinted.com/logo.svg', 1, 3, 15, 1, '{}'),
+('vinted', 'vinted', 'Vinted', 'https://www.vinted.com', 'https://www.vinted.com/catalog?search_text={query}', 'https://www.vinted.com/logo.svg', 1, 3, 15, 1, '{"productCard":"div[data-testid^=\"product-item-id-\"]:not([data-testid*=\"--\"])"}'),
 ('thredup', 'thredup', 'ThredUp Luxury', 'https://www.thredup.com', 'https://www.thredup.com/search?search_tags={query}', 'https://www.thredup.com/logo.svg', 1, 3, 15, 1, '{}'),
 ('farfetch_preowned', 'farfetch_preowned', 'Farfetch Pre-Owned', 'https://www.farfetch.com', 'https://www.farfetch.com/shopping/men/pre-owned/items.aspx?view=180&q={query}', 'https://www.farfetch.com/logo.svg', 1, 1, 15, 1, '{}'),
 ('netaporter_preowned', 'netaporter_preowned', 'Net-a-Porter Pre-Owned', 'https://www.net-a-porter.com', 'https://www.net-a-porter.com/en-us/shop/pre-owned?search={query}', 'https://www.net-a-porter.com/logo.svg', 1, 1, 15, 1, '{}'),
@@ -235,7 +237,9 @@ INSERT OR IGNORE INTO platforms (id, name, display_name, base_url, search_url_te
 ('mytheresa_preowned', 'mytheresa_preowned', 'MyTheresa Pre-Owned', 'https://www.mytheresa.com', 'https://www.mytheresa.com/pre-owned?q={query}', 'https://www.mytheresa.com/logo.svg', 1, 1, 15, 1, '{}'),
 ('matches_preowned', 'matches_preowned', 'MatchesFashion Pre-Owned', 'https://www.matchesfashion.com', 'https://www.matchesfashion.com/pre-owned?q={query}', 'https://www.matchesfashion.com/logo.svg', 1, 1, 15, 1, '{}'),
 ('yoox', 'yoox', 'YOOX', 'https://www.yoox.com', 'https://www.yoox.com/search?keyword={query}', 'https://www.yoox.com/logo.svg', 1, 2, 20, 0, '{}'),
-('theoutnet', 'theoutnet', 'The Outnet', 'https://www.theoutnet.com', 'https://www.theoutnet.com/en-us/shop/search?q={query}', 'https://www.theoutnet.com/logo.svg', 1, 2, 20, 0, '{}');
+('theoutnet', 'theoutnet', 'The Outnet', 'https://www.theoutnet.com', 'https://www.theoutnet.com/en-us/shop/search?q={query}', 'https://www.theoutnet.com/logo.svg', 1, 2, 20, 0, '{}'),
+-- Single-product URLs only (no search-card selector)
+('sanpetuna', 'sanpetuna', 'Sanpetuna', 'https://sanpetuna.com', 'https://sanpetuna.com/search?q={query}', NULL, 1, 3, 15, 1, '{}');
 
 -- Insert default material keywords (multilingual)
 INSERT OR IGNORE INTO material_keywords (id, material_type, language, keywords, weight) VALUES

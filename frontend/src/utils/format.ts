@@ -92,32 +92,45 @@ export function formatSize(size: string | null): string {
   return size.toUpperCase();
 }
 
+/** "Cashmere 70%", or just "Cashmere" when the percentage is unknown (-1). */
+function materialLabel(name: string, pct: number | null | undefined): string | null {
+  if (pct === -1) return name;
+  if (pct && pct > 0) return `${name} ${pct}%`;
+  return null;
+}
+
 export function getMaterialLabels(product: Product): string[] {
-  const labels: string[] = [];
-  
-  if (product.materialVicunaPct > 0) {
-    labels.push(`Vicuña ${product.materialVicunaPct}%`);
+  if (Array.isArray(product.materialLabels) && product.materialLabels.length > 0) {
+    return product.materialLabels;
   }
-  if (product.materialCashmerePct > 0) {
-    labels.push(`Cashmere ${product.materialCashmerePct}%`);
-  }
-  if (product.materialAlpacaPct > 0) {
-    labels.push(`Alpaca ${product.materialAlpacaPct}%`);
-  }
-  if (product.materialCamelHairPct > 0) {
-    labels.push(`Camel Hair ${product.materialCamelHairPct}%`);
-  }
-  if (product.materialWoolPct > 0) {
-    labels.push(`Wool ${product.materialWoolPct}%`);
-  }
-  if (product.materialSilkPct > 0) {
-    labels.push(`Silk ${product.materialSilkPct}%`);
-  }
+  const labels = [
+    materialLabel('Vicuña', product.materialVicunaPct),
+    materialLabel('Cashmere', product.materialCashmerePct),
+    materialLabel('Alpaca', product.materialAlpacaPct),
+    materialLabel('Camel Hair', product.materialCamelHairPct),
+    materialLabel('Wool', product.materialWoolPct),
+    materialLabel('Silk', product.materialSilkPct),
+  ].filter((label): label is string => Boolean(label));
   if (product.materialOther && product.materialOther.length > 0) {
     labels.push(...product.materialOther);
   }
-  
   return labels;
+}
+
+/** Main display price: the server's CHF string, falling back to the source price. */
+export function displayPrice(product: Product): string {
+  if (product.formattedPrice) return product.formattedPrice;
+  if (product.priceChfCents != null) return formatPrice(product.priceChfCents, 'CHF');
+  return formatPrice(product.priceCurrentCents, product.priceCurrency || 'EUR');
+}
+
+/** Source-currency price, only when it differs from the CHF display. */
+export function sourcePrice(product: Product): string | null {
+  const source = product.formattedSourcePrice
+    ?? (product.priceCurrency && product.priceCurrency !== 'CHF' && product.priceCurrentCents != null
+      ? formatPrice(product.priceCurrentCents, product.priceCurrency)
+      : null);
+  return source && source !== displayPrice(product) ? source : null;
 }
 
 export function getPrimaryMaterial(product: Product): MaterialType | null {
@@ -130,7 +143,7 @@ export function getPrimaryMaterial(product: Product): MaterialType | null {
     { type: 'silk', pct: product.materialSilkPct },
   ];
   
-  const sorted = materials.filter(m => m.pct > 0).sort((a, b) => b.pct - a.pct);
+  const sorted = materials.filter(m => m.pct > 0 || m.pct === -1).sort((a, b) => b.pct - a.pct);
   return sorted.length > 0 ? sorted[0].type : null;
 }
 

@@ -14,34 +14,34 @@ statsRoute.get('/', async (c) => {
       priceStats,
       recentActivity,
     ] = await Promise.all([
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM products WHERE is_active = 1 AND is_sold = 0').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM products WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)').first<{ count: number }>(),
       c.env.DB.prepare('SELECT COUNT(*) as count FROM platforms WHERE is_active = 1').first<{ count: number }>(),
       c.env.DB.prepare('SELECT MAX(completed_at) as last_scrape FROM scrape_jobs WHERE status = \'completed\'').first<{ last_scrape: string }>(),
       c.env.DB.prepare(`
         SELECT 
-          SUM(CASE WHEN material_cashmere_pct > 0 THEN 1 ELSE 0 END) as cashmere,
-          SUM(CASE WHEN material_alpaca_pct > 0 THEN 1 ELSE 0 END) as alpaca,
-          SUM(CASE WHEN material_camel_hair_pct > 0 THEN 1 ELSE 0 END) as camel_hair,
-          SUM(CASE WHEN material_vicuna_pct > 0 THEN 1 ELSE 0 END) as vicuna,
-          SUM(CASE WHEN material_wool_pct > 0 THEN 1 ELSE 0 END) as wool,
-          SUM(CASE WHEN material_silk_pct > 0 THEN 1 ELSE 0 END) as silk
-        FROM products WHERE is_active = 1 AND is_sold = 0
+          SUM(CASE WHEN material_cashmere_pct <> 0 THEN 1 ELSE 0 END) as cashmere,
+          SUM(CASE WHEN material_alpaca_pct <> 0 THEN 1 ELSE 0 END) as alpaca,
+          SUM(CASE WHEN material_camel_hair_pct <> 0 THEN 1 ELSE 0 END) as camel_hair,
+          SUM(CASE WHEN material_vicuna_pct <> 0 THEN 1 ELSE 0 END) as vicuna,
+          SUM(CASE WHEN material_wool_pct <> 0 THEN 1 ELSE 0 END) as wool,
+          SUM(CASE WHEN material_silk_pct <> 0 THEN 1 ELSE 0 END) as silk
+        FROM products WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
       `).first<Record<string, number>>(),
       c.env.DB.prepare(`
         SELECT brand, COUNT(*) as count 
         FROM products 
-        WHERE is_active = 1 AND is_sold = 0 AND brand IS NOT NULL
+        WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND brand IS NOT NULL
         GROUP BY brand 
         ORDER BY count DESC 
         LIMIT 10
       `).all<{ brand: string; count: number }>(),
       c.env.DB.prepare(`
         SELECT 
-          MIN(price_current_cents) as min_price,
-          MAX(price_current_cents) as max_price,
-          AVG(price_current_cents) as avg_price
+          MIN(price_chf_cents) as min_price,
+          MAX(price_chf_cents) as max_price,
+          AVG(price_chf_cents) as avg_price
         FROM products 
-        WHERE is_active = 1 AND is_sold = 0 AND price_current_cents IS NOT NULL
+        WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND price_chf_cents IS NOT NULL
       `).first<Record<string, number>>(),
       c.env.DB.prepare(`
         SELECT 
@@ -85,7 +85,7 @@ statsRoute.get('/realtime', async (c) => {
       c.env.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'running\'').first<{ count: number }>(),
       c.env.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'pending\'').first<{ count: number }>(),
       c.env.DB.prepare('SELECT COUNT(*) as count FROM products WHERE DATE(scraped_at) = DATE(\'now\')').first<{ count: number }>(),
-      c.env.DB.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'failed\' AND DATE(completed_at) = DATE(\'now\')').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'failed\' AND DATE(completed_at) = DATE(\'now\')').first<{ count: number }>(),
     ]);
 
     return c.json({

@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { buildSearchQuery, calculateScores, sortProducts } from '../src/worker/utils/search';
+import { isBlockedPage } from '../src/worker/services/scraper';
+
+describe('isBlockedPage', () => {
+  it('detects rate-limit and bot-check pages', () => {
+    expect(isBlockedPage('You are rate limited\nPlease try again later.')).toBe(true);
+    expect(isBlockedPage(`Just a moment...\n${'x '.repeat(400)}`)).toBe(true);
+  });
+
+  it('accepts real listing pages', () => {
+    const listing = `Max Mara cashmere coat\nSize: IT 52\nComposition: 100% cashmere\n${'Description text. '.repeat(40)}`;
+    expect(isBlockedPage(listing)).toBe(false);
+  });
+});
+
+const filters = { materials: ['cashmere', 'alpaca'], targetSizeEu: '52', minLengthCm: 120 };
+
+describe('buildSearchQuery', () => {
+  it('keeps unknown size and length unless strict', () => {
+    const loose = buildSearchQuery(filters).query;
+    expect(loose).toContain('size_eu IS NULL OR');
+    expect(loose).toContain('length_cm IS NULL OR');
+    const strict = buildSearchQuery({ ...filters, strict: true }).query;
+    expect(strict).not.toContain('size_eu IS NULL');
+    expect(strict).not.toContain('length_cm IS NULL');
+  });
+
+  it('hides non-coats and black by default, treats -1 materials as present', () => {
+    const { query } = buildSearchQuery(filters);
+    expect(query).toContain('(is_coat IS NULL OR is_coat = 1)');
+    expect(query).toContain('is_black = 0');
+    expect(query).toContain('material_cashmere_pct <> 0');
+  });
+
+  it('can include black with excludedColors=none', () => {
+    expect(buildSearchQuery({ excludedColors: ['none'] }).query).not.toContain('is_black');
+  });
+
+  it('filters price on the CHF column', () => {
+    const { query, params } = buildSearchQuery({ maxPriceCents: 150000 });
+    expect(query).toContain('price_chf_cents <= ?');
+    expect(params).toContain(150000);
+  });
+});
+
+describe('calculateScores', () => {
+  const confirmed = { materialCashmerePct: 100, sizeEu: '52', lengthCm: 122, colorPrimary: 'Camel', isBlack: false, isCoat: true };
+  const unknown = { materialCashmerePct: -1, sizeEu: null, lengthCm: null, colorPrimary: null, isBlack: false, isCoat: null };
+
+  it('ranks confirmed matches above unknowns', () => {
+    const a = calculateScores(confirmed, filters);
+    const b = calculateScores(unknown, filters);
+    expect(a.totalScore).toBe(1);
+    expect(b.totalScore).toBeLessThan(0.6);
+    expect(b.totalScore).toBeGreaterThan(0);
+  });
+
+  it('accepts size ranges', () => {
+    expect(calculateScores({ ...confirmed, sizeEu: '50-52' }, filters).sizeScore).toBe(1);
+    expect(calculateScores({ ...confirmed, sizeEu: '56' }, filters).sizeScore).toBe(0);
+  });
+
+  it('does not punish a single-fibre coat when several fibres are requested', () => {
+    expect(calculateScores(confirmed, filters).materialScore).toBe(1);
+  });
+});
+
+describe('sortProducts', () => {
+  it('sorts by CHF price with unknown prices last', () => {
+    const items = [{ priceChfCents: 300 }, { priceChfCents: null }, { priceChfCents: 100 }];
+    sortProducts(items, 'price_asc');
+    expect(items.map(item => item.priceChfCents)).toEqual([100, 300, null]);
+  });
+});
