@@ -1,0 +1,285 @@
+/**
+ * Pure text-parsing helpers used by the scraper. No I/O here, so everything is
+ * unit-tested in tests/parse.test.ts.
+ */
+
+export const MATERIAL_KEYS = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'wool', 'silk'] as const;
+export type MaterialKey = typeof MATERIAL_KEYS[number];
+export const TARGET_MATERIALS: MaterialKey[] = ['cashmere', 'alpaca', 'camel_hair', 'vicuna'];
+
+/**
+ * Material percentage stored when a fibre is mentioned without a percentage
+ * ("Wool & Cashmere coat"). It means "present, share unknown": filters treat it
+ * as present (<> 0) and the UI shows the fibre without a number.
+ */
+export const MATERIAL_PRESENT_UNKNOWN = -1;
+
+// ---------------------------------------------------------------------------
+// Price
+// ---------------------------------------------------------------------------
+
+const CURRENCY_SYMBOLS: Array<[RegExp, string]> = [
+  [/\bCHF\b|\bFr\.\s|SFr/i, 'CHF'],
+  [/\bEUR\b|€/i, 'EUR'],
+  [/\bGBP\b|£/i, 'GBP'],
+  [/\bJPY\b|¥|円/i, 'JPY'],
+  [/\bCAD\b|C\$/i, 'CAD'],
+  [/\bAUD\b|A\$/i, 'AUD'],
+  [/\bUSD\b|US\$|\$/i, 'USD'],
+];
+
+/**
+ * Parses "€1,295", "1.295,00 €", "CHF 1'295.–", "$1,295.00", "1 295 €".
+ * Returns integer cents in the listed currency, or null.
+ */
+export function parsePrice(text: string): { current: number; currency: string } | null {
+  if (!text) return null;
+  const numberMatch = text.match(/\d[\d\s'’.,\u00a0\u202f]*/);
+  if (!numberMatch) return null;
+
+  let raw = numberMatch[0].replace(/[\s'’\u00a0\u202f]/g, '').replace(/[.,]+$/, '');
+  const lastDot = raw.lastIndexOf('.');
+  const lastComma = raw.lastIndexOf(',');
+  let amount: number;
+
+  if (lastDot >= 0 && lastComma >= 0) {
+    // Both separators: whichever comes last is the decimal separator.
+    const decimal = lastDot > lastComma ? '.' : ',';
+    const thousands = decimal === '.' ? ',' : '.';
+    raw = raw.split(thousands).join('').replace(decimal, '.');
+    amount = Number(raw);
+  } else if (lastDot >= 0 || lastComma >= 0) {
+    const sep = lastDot >= 0 ? '.' : ',';
+    const parts = raw.split(sep);
+    const tail = parts[parts.length - 1];
+    // A single separator followed by 1–2 digits is a decimal mark ("12,50").
+    // Otherwise it groups thousands ("1.295", "1,295,000").
+    amount = parts.length === 2 && tail.length <= 2 ? Number(`${parts[0]}.${tail}`) : Number(parts.join(''));
+  } else {
+    amount = Number(raw);
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const currency = CURRENCY_SYMBOLS.find(([pattern]) => pattern.test(text))?.[1] ?? 'EUR';
+  return { current: Math.round(amount * 100), currency };
+}
+
+// ---------------------------------------------------------------------------
+// Colour
+// ---------------------------------------------------------------------------
+
+const COLOURS: Array<{ primary: string; hex: string; words: string[] }> = [
+  { primary: 'Black', hex: '#000000', words: ['black', 'noir', 'noire', 'schwarz', 'nero', 'nera', 'negro', 'negra'] },
+  // Brand-prone words are left out on purpose: "Marine Serre", "Stone Island".
+  { primary: 'Navy', hex: '#000080', words: ['navy', 'bleu marine', 'midnight blue', 'dunkelblau', 'blu navy'] },
+  { primary: 'Charcoal', hex: '#36454F', words: ['charcoal', 'anthracite', 'anthrazit', 'antracite'] },
+  { primary: 'Grey', hex: '#808080', words: ['grey', 'gray', 'gris', 'grau', 'grigio', 'grigia', 'melange'] },
+  { primary: 'Camel', hex: '#C19A6B', words: ['camel', 'cammello', 'kamel'] },
+  { primary: 'Brown', hex: '#8B5A2B', words: ['brown', 'chocolate', 'marron', 'braun', 'marrone', 'marrón', 'cognac', 'tobacco', 'chestnut', 'mocha', 'espresso'] },
+  { primary: 'Tan', hex: '#D2B48C', words: ['tan'] },
+  { primary: 'Beige', hex: '#F5F5DC', words: ['beige', 'sand', 'oatmeal', 'taupe', 'ecru'] },
+  { primary: 'Cream', hex: '#FFFDD0', words: ['cream', 'ivory', 'off-white', 'off white', 'crème', 'creme', 'avorio'] },
+  { primary: 'White', hex: '#FFFFFF', words: ['white', 'blanc', 'blanche', 'weiss', 'weiß', 'bianco', 'blanco'] },
+  { primary: 'Blue', hex: '#1F4E9E', words: ['blue', 'bleu', 'blau', 'blu', 'azul', 'indigo'] },
+  { primary: 'Green', hex: '#2E6B30', words: ['green', 'olive', 'khaki', 'loden', 'forest green', 'vert', 'grün', 'verde'] },
+  { primary: 'Burgundy', hex: '#800020', words: ['burgundy', 'bordeaux', 'maroon', 'oxblood'] },
+  { primary: 'Red', hex: '#B22222', words: ['red', 'rouge', 'rot', 'rosso', 'rojo'] },
+  { primary: 'Pink', hex: '#FFC0CB', words: ['pink', 'rosa'] },
+  { primary: 'Purple', hex: '#6A0DAD', words: ['purple', 'violet', 'lilac', 'lavender'] },
+  { primary: 'Orange', hex: '#E07B00', words: ['orange', 'rust'] },
+  { primary: 'Yellow', hex: '#E5C100', words: ['yellow', 'mustard', 'gelb', 'giallo'] },
+];
+
+function wordPattern(word: string): RegExp {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s-]+');
+  return new RegExp(`(?<![\\p{L}\\d])${escaped}(?![\\p{L}\\d])`, 'iu');
+}
+const COLOUR_PATTERNS = COLOURS.map(colour => ({ ...colour, patterns: colour.words.map(wordPattern) }));
+
+/**
+ * Finds the first colour word (whole words only, so "hooded" is not red and
+ * "Golden Goose" is not gold). "camel hair" is a fibre, not a colour.
+ */
+export function detectColor(text: string): { primary: string | null; hex: string | null; isBlack: boolean } {
+  if (!text) return { primary: null, hex: null, isBlack: false };
+  const cleaned = text.replace(/camel[\s-]*hair|poil de chameau|pelo di cammello|kamelhaar/gi, ' ');
+  let best: { index: number; primary: string; hex: string } | null = null;
+  for (const colour of COLOUR_PATTERNS) {
+    for (const pattern of colour.patterns) {
+      const match = pattern.exec(cleaned);
+      if (match && (best === null || match.index < best.index)) {
+        best = { index: match.index, primary: colour.primary, hex: colour.hex };
+      }
+    }
+  }
+  if (!best) return { primary: null, hex: null, isBlack: false };
+  return { primary: best.primary, hex: best.hex, isBlack: best.primary === 'Black' };
+}
+
+// ---------------------------------------------------------------------------
+// Materials
+// ---------------------------------------------------------------------------
+
+const MATERIAL_WORDS: Record<MaterialKey, string[]> = {
+  cashmere: ['cashmere', 'cachemire', 'kaschmir', 'cachemira', 'cashemere', 'kashmir', 'カシミヤ', 'カシミア', '羊绒', '캐시미어'],
+  alpaca: ['alpaca', 'alpaga', 'alpaka', 'アルパカ', '羊驼毛', '알파카'],
+  camel_hair: ['camel hair', 'camelhair', 'camel-hair', 'poil de chameau', 'kamelhaar', 'pelo di cammello', 'pelo de camello', 'ラクダ毛', '骆驼毛', '낙타털'],
+  vicuna: ['vicuna', 'vicuña', 'vigogne', 'vikunja', 'vigogna', 'ビクーニャ', '维库纳', '비쿠냐'],
+  wool: ['wool', 'laine', 'wolle', 'lana', 'merino', 'ウール', '羊毛', '울'],
+  silk: ['silk', 'soie', 'seide', 'seta', 'シルク', '丝绸', '실크'],
+};
+
+const MATERIAL_PATTERNS = Object.fromEntries(
+  Object.entries(MATERIAL_WORDS).map(([key, words]) => {
+    const alternatives = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s-]+/g, '[\\s-]*')).join('|');
+    // Latin words must start at a word boundary ("Atlanta" is not "lana").
+    const bounded = `(?<![\\p{Script=Latin}])(?:${alternatives})`;
+    return [key, {
+      // "70% cashmere", "70 % virgin wool"
+      prefix: new RegExp(`(\\d{1,3})\\s*%\\s*(?:[\\p{L}-]+\\s+){0,2}?${bounded}`, 'giu'),
+      // "cashmere 70%", "Cashmere: 70 %"
+      suffix: new RegExp(`${bounded}[\\s:]*(\\d{1,3})\\s*%`, 'giu'),
+      mention: new RegExp(bounded, 'iu'),
+    }];
+  }),
+) as Record<MaterialKey, { prefix: RegExp; suffix: RegExp; mention: RegExp }>;
+
+/**
+ * Returns explicit percentages where stated, MATERIAL_PRESENT_UNKNOWN (-1) when
+ * the fibre is only mentioned, and omits fibres that are not mentioned.
+ * A text uses one composition style; mixing "70% wool" and "wool 30%" parsers
+ * on "70% wool 30% cashmere" would read wool as 30, so pick the style first.
+ */
+export function extractMaterials(text: string): Partial<Record<MaterialKey, number>> {
+  if (!text) return {};
+  // Prefix style ("70% wool") when the first percentage comes before the first fibre word.
+  const firstPct = text.search(/\d{1,3}\s*%/);
+  const fibreIndexes = MATERIAL_KEYS.map(key => text.search(MATERIAL_PATTERNS[key].mention)).filter(index => index >= 0);
+  const prefixStyle = firstPct >= 0 && (fibreIndexes.length === 0 || firstPct < Math.min(...fibreIndexes));
+  const result: Partial<Record<MaterialKey, number>> = {};
+  for (const key of MATERIAL_KEYS) {
+    const { prefix, suffix, mention } = MATERIAL_PATTERNS[key];
+    const percentages = [...text.matchAll(prefixStyle ? prefix : suffix)]
+      .map(match => Number(match[1]))
+      .filter(value => value > 0 && value <= 100);
+    if (percentages.length > 0) result[key] = Math.max(...percentages);
+    else if (mention.test(text)) result[key] = MATERIAL_PRESENT_UNKNOWN;
+  }
+  return result;
+}
+
+export function hasTargetMaterial(materials: Partial<Record<MaterialKey, number>>): boolean {
+  return TARGET_MATERIALS.some(key => (materials[key] ?? 0) !== 0);
+}
+
+// ---------------------------------------------------------------------------
+// Brand
+// ---------------------------------------------------------------------------
+
+/** "MAX MARA" and "Max Mara" are the same brand; all-caps names get title case. */
+export function normaliseBrand(brand: string | null | undefined): string | null {
+  const value = (brand || '').replace(/\s+/g, ' ').trim();
+  if (value.length < 2) return null;
+  if (value === value.toUpperCase() && /[A-Z]{3,}/.test(value)) {
+    return value.toLowerCase().replace(/(^|[\s\-'&.])(\p{L})/gu, (_, sep: string, letter: string) => sep + letter.toUpperCase());
+  }
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// Garment type
+// ---------------------------------------------------------------------------
+
+const COAT_WORDS = /(?<![\p{L}])(?:over)?coats?(?![\p{L}])|topcoat|overcoat|greatcoat|chesterfield|ulster|polo coat|pea ?coat|peacoat|duffle|duffel|trench|parka|cape(?![\p{L}])|loden|manteau|mantel|cappotto|cappottino|abrigo|paletot|pardessus|caban|redingote|cabanjacke/iu;
+const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|keychain|key ?ring|scarf|scarves|stole|shawl|beanie|hat(?![\p{L}])|gloves?|sweaters?|jumper|pullover|cardigan|knit(?:wear)?(?![\p{L}])|hoodie|sweatshirt|sweatpants|trousers|pants|jeans|shorts|skirt|dress(?![\p{L}])|shirt|t-shirt|tee(?![\p{L}])|polo shirt|blazer|suit(?![\p{L}])|waistcoat|vest(?![\p{L}])|gilet|bag(?![\p{L}])|wallet|belt(?![\p{L}])|blanket|throw|socks|poncho|bracelet|necklace|ring(?![\p{L}])|sunglasses|watch(?![\p{L}])/iu;
+
+/**
+ * true = clearly a coat, false = clearly something else, null = can't tell
+ * from the title (the AI pass on the detail page decides later).
+ * "Coat" wins over accessory words ("coat with detachable scarf").
+ * A plain "jacket" is not a long coat, but "car coat jacket" is.
+ */
+export function classifyCoat(title: string): boolean | null {
+  if (!title) return null;
+  if (COAT_WORDS.test(title)) return true;
+  if (NOT_COAT_WORDS.test(title) || /(?<![\p{L}])jackets?(?![\p{L}])/iu.test(title)) return false;
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Size and length
+// ---------------------------------------------------------------------------
+
+export function validEuSize(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  const text = String(value).trim();
+  const range = text.match(/\b(\d{2})\s*[-–/]\s*(\d{2})\b/);
+  if (range) {
+    const lower = Number(range[1]);
+    const upper = Number(range[2]);
+    return lower >= 44 && upper <= 64 && lower <= upper && upper - lower <= 4 ? `${lower}-${upper}` : null;
+  }
+  const single = text.match(/\b(\d{2})\b/);
+  if (!single) return null;
+  const size = Number(single[1]);
+  return size >= 44 && size <= 64 ? String(size) : null;
+}
+
+const LETTER_TO_EU: Record<string, string> = { XS: '44', S: '46', M: '48', L: '50', XL: '52', XXL: '54', '2XL': '54', XXXL: '56', '3XL': '56' };
+
+/**
+ * Explicit EU/IT/FR/DE sizes only ("Size 52", "IT 52", "52 EU", "EU 50-52").
+ * Bare numbers are ignored because they are often US chest sizes (42) or
+ * model years. Letter sizes map to the usual menswear EU equivalent.
+ */
+export function parseExplicitEuSize(text: string): string | null {
+  if (!text) return null;
+  const labelled = text.match(/\b(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*|it\s*)?(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)
+    || text.match(/\b(\d{2}(?:\s*[-–/]\s*\d{2})?)\s*(?:eu|it|fr|de)\b/i);
+  const fromNumber = validEuSize(labelled?.[1]);
+  if (fromNumber) return fromNumber;
+  // Vinted-style "XL / 52"
+  const slashed = validEuSize(text.match(/\b(?:XXXL|3XL|XXL|2XL|XL|XS|S|M|L)\s*\/\s*(\d{2})\b/i)?.[1]);
+  if (slashed) return slashed;
+  const letter = text.match(/\b(?:size|taille|taglia)\s*[:.]?\s*(XXXL|3XL|XXL|2XL|XL|XS|S|M|L)\b/i)?.[1]?.toUpperCase();
+  return letter ? LETTER_TO_EU[letter] ?? null : null;
+}
+
+/**
+ * Parses a dedicated size field from a listing card ("52", "XL", "IT 52",
+ * "L / 50 · Very good"). Unlike titles, a bare number here is a size.
+ */
+export function parseSizeField(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const head = text.split('·')[0].trim();
+  const explicit = parseExplicitEuSize(head);
+  if (explicit) return explicit;
+  const bare = validEuSize(head.match(/^(?:eu|it|fr)?\s*(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)?.[1]);
+  if (bare) return bare;
+  const letter = head.match(/^(XXXL|3XL|XXL|2XL|XL|XS|S|M|L)\b/i)?.[1]?.toUpperCase();
+  return letter ? LETTER_TO_EU[letter] ?? null : null;
+}
+
+export function validLength(value: unknown): number | null {
+  const length = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(length) && length >= 60 && length <= 200 ? Math.round(length * 10) / 10 : null;
+}
+
+/** Explicit garment length only ("Length: 118 cm", "back length 46 in"). */
+export function parseExplicitLength(text: string): number | null {
+  if (!text) return null;
+  const match = text.match(/(?:back\s*length|body\s*length|total\s*length|length|länge|gesamtlänge|longueur|lunghezza|largo)\s*[:.-]?\s*(?:approx\.?\s*|ca\.?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?|inches|inch|in\.?|")/i)
+    || text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long)\b/i);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  const unit = match[2].toLowerCase();
+  return validLength(/^(?:in|inch|inches|")/.test(unit) ? value * 2.54 : value);
+}
+
+/** Does an EU size (single "52" or range "50-52") include the target size? */
+export function sizeIncludes(sizeEu: string | null | undefined, target: number): boolean {
+  if (!sizeEu || !Number.isFinite(target)) return false;
+  const range = sizeEu.match(/^(\d{2})-(\d{2})$/);
+  if (range) return Number(range[1]) <= target && target <= Number(range[2]);
+  return Number(sizeEu) === target;
+}

@@ -19,6 +19,10 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    // Forward API calls to `wrangler dev` (default port 8787).
+    proxy: {
+      '/api': 'http://localhost:8787',
+    },
   },
   css: {
     // Configure PostCSS inline so it is always picked up regardless of the

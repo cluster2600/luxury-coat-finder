@@ -45,28 +45,28 @@ const MATERIALS = [
 const FEATURES = [
   {
     icon: Layers,
-    title: '20+ platforms, one search',
-    body: 'Vestiaire, The RealReal, Grailed, Farfetch Pre-Owned and more, queried together.',
+    title: 'Several resale sites, one search',
+    body: 'Vestiaire Collective, Grailed and Vinted are searched every six hours and ranked together.',
   },
   {
     icon: Ruler,
     title: 'Measured, not guessed',
-    body: 'Filter by EU 52, 120 cm+ length and real garment measurements where listed.',
+    body: 'Size, length and composition are read from each product page. Anything unverified is labelled as such.',
   },
   {
     icon: ShieldCheck,
-    title: 'Authenticated sources',
-    body: 'Every listing comes from a platform with its own authentication standards.',
+    title: 'Alerts, not browsing',
+    body: 'Get notified when a new match appears, a saved coat drops in price, or it sells.',
   },
   {
     icon: Globe2,
-    title: 'Ships where you are',
-    body: 'See seller location and destination availability before you commit.',
+    title: 'Prices in CHF',
+    body: 'Listing prices are converted to Swiss francs so the budget filter and sorting compare like with like.',
   },
 ];
 
 const STATS = [
-  { value: '20+', label: 'Resale platforms' },
+  { value: '3', label: 'Resale sites' },
   { value: '4', label: 'Noble fibers' },
   { value: 'EU 52', label: 'Your size' },
   { value: '120 cm', label: 'Minimum length' },
@@ -152,7 +152,7 @@ export const Home = ({
 
             <p className="mt-8 max-w-xl text-lg leading-relaxed text-luxury-600 sm:text-xl">
               Search cashmere, alpaca, vicuña and camel hair coats in EU 52 and 120 cm+
-              across the world&apos;s most considered resale platforms. Black excluded.
+              across a few resale sites. Black excluded.
             </p>
 
             {/* Search */}
@@ -212,8 +212,8 @@ export const Home = ({
                 <div>
                   <p className="font-serif text-[7rem] leading-none text-luxury-900">52</p>
                   <p className="mt-2 max-w-[14rem] text-sm leading-relaxed text-luxury-600">
-                    A single size, measured properly. Every candidate is checked against
-                    your exact fit and length.
+                    A single size, measured properly. Candidates are checked against
+                    your fit and length where the listing states them.
                   </p>
                 </div>
 
@@ -340,7 +340,7 @@ export const Home = ({
               Size 52 · 120 cm+ · Black excluded
             </div>
             <h2 className="font-serif text-3xl font-normal leading-tight text-luxury-950 sm:text-4xl lg:text-5xl">
-              One search. Every platform worth checking.
+              One search. Alerts when something fits.
             </h2>
             <p className="mt-4 max-w-xl text-luxury-600">
               Save the filters that matter and return to a shortlist that is already the right
@@ -375,8 +375,6 @@ export const Home = ({
           <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
             <Link to="/about" className="transition-colors hover:text-luxury-900">About</Link>
             <Link to="/contact" className="transition-colors hover:text-luxury-900">Contact</Link>
-            <Link to="/privacy" className="transition-colors hover:text-luxury-900">Privacy</Link>
-            <Link to="/terms" className="transition-colors hover:text-luxury-900">Terms</Link>
           </div>
           <p className="text-xs uppercase tracking-[0.16em] text-luxury-400">
             Built on Cloudflare

@@ -1,0 +1,118 @@
+import type { Env } from '../types';
+import { classifyCoat, detectColor, extractMaterials, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { getRatesToChf } from '../utils/fx';
+import { enqueueEnrich } from './scraper';
+import { OWNER_ID } from './preferences';
+
+/** Listings not seen in a search for this long are treated as gone. */
+const EXPIRE_AFTER_DAYS = 21;
+/** Jobs stuck in pending/running longer than this were lost. */
+const STALE_JOB_HOURS = 2;
+
+export interface MaintenanceSummary {
+  staleJobs: number;
+  repriced: number;
+  reclassified: number;
+  expired: number;
+  queuedRechecks: number;
+  queuedBackfill: number;
+}
+
+const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+/**
+ * Housekeeping, run by the cron and on demand (POST /api/scrape/maintenance):
+ * fail lost jobs, refresh CHF prices, re-parse card-only listings with the
+ * current parsers, expire listings that disappeared, and queue detail reads
+ * (saved coats daily, never-read candidates as a backfill).
+ */
+export async function runMaintenance(
+  env: Env,
+  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number } = {},
+): Promise<MaintenanceSummary> {
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40 } = options;
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0 };
+  const now = new Date().toISOString();
+
+  // 1. Lost jobs
+  const stale = await env.DB.prepare(`
+    UPDATE scrape_jobs SET status = 'failed', error_message = COALESCE(error_message, 'Stale: never completed'), completed_at = ?
+    WHERE status IN ('pending', 'running') AND started_at < ?
+  `).bind(now, isoAgo(STALE_JOB_HOURS * 3600_000)).run();
+  summary.staleJobs = stale.meta.changes ?? 0;
+
+  // 2. CHF prices with today's rates
+  const rates = await getRatesToChf(env);
+  const currencies = await env.DB.prepare('SELECT DISTINCT price_currency AS currency FROM products WHERE price_current_cents IS NOT NULL')
+    .all<{ currency: string | null }>();
+  const repriceStatements = currencies.results
+    .filter(row => row.currency && rates[row.currency.toUpperCase()])
+    .map(row => env.DB.prepare('UPDATE products SET price_chf_cents = CAST(ROUND(price_current_cents * ?) AS INTEGER) WHERE price_currency = ? AND price_current_cents IS NOT NULL')
+      .bind(rates[row.currency!.toUpperCase()], row.currency));
+  if (repriceStatements.length) {
+    const results = await env.DB.batch(repriceStatements);
+    summary.repriced = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
+  }
+
+  // 3. Re-parse listings that were never enriched (fixes rows saved by older parsers)
+  const unenriched = await env.DB.prepare('SELECT id, title, brand, description, size_eu, length_cm FROM products WHERE enriched_at IS NULL LIMIT ?')
+    .bind(reclassifyLimit)
+    .all<{ id: string; title: string; brand: string | null; description: string | null; size_eu: string | null; length_cm: number | null }>();
+  const statements = unenriched.results.map(row => {
+    const text = `${row.title} ${row.description || ''}`;
+    const materials = extractMaterials(text);
+    const colour = detectColor(text);
+    const coat = classifyCoat(row.title);
+    const values: Record<string, unknown> = {
+      brand: normaliseBrand(row.brand),
+      color_primary: colour.primary,
+      color_hex: colour.hex,
+      is_black: colour.isBlack ? 1 : 0,
+      color_score: colour.isBlack ? 0 : 1,
+      is_coat: coat === null ? null : coat ? 1 : 0,
+      // Older parsers read sizes from bare numbers; keep only explicit ones.
+      size_eu: parseExplicitEuSize(row.title) ?? (row.size_eu && /^\d{2}(-\d{2})?$/.test(row.size_eu) ? row.size_eu : null),
+      length_cm: parseExplicitLength(row.title) ?? row.length_cm,
+    };
+    for (const key of MATERIAL_KEYS) values[`material_${key}_pct`] = materials[key] ?? 0;
+    const keys = Object.keys(values);
+    return env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
+      .bind(...Object.values(values), row.id);
+  });
+  for (let i = 0; i < statements.length; i += 100) {
+    await env.DB.batch(statements.slice(i, i + 100));
+  }
+  summary.reclassified = statements.length;
+
+  // 4. Expire listings no longer showing up (saved coats are re-checked instead)
+  const cutoff = isoAgo(EXPIRE_AFTER_DAYS * 86400_000);
+  const expired = await env.DB.prepare(`
+    UPDATE products SET is_active = 0
+    WHERE is_active = 1 AND last_seen_at < ? AND (enriched_at IS NULL OR enriched_at < ?)
+      AND id NOT IN (SELECT product_id FROM saved_products WHERE user_id = ?)
+  `).bind(cutoff, cutoff, OWNER_ID).run();
+  summary.expired = expired.meta.changes ?? 0;
+
+  // 5a. Saved coats: re-read daily for price drops and sold status
+  const saved = await env.DB.prepare(`
+    SELECT p.id FROM saved_products s JOIN products p ON p.id = s.product_id
+    WHERE s.user_id = ? AND p.is_sold = 0 AND (p.enriched_at IS NULL OR p.enriched_at < ?)
+    LIMIT ?
+  `).bind(OWNER_ID, isoAgo(20 * 3600_000), recheckLimit).all<{ id: string }>();
+  await enqueueEnrich(env, null, saved.results.map(row => row.id));
+  summary.queuedRechecks = saved.results.length;
+
+  // 5b. Backfill: candidates never read, target fibres first
+  const backfill = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND is_black = 0 AND (is_coat IS NULL OR is_coat = 1)
+    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+             last_seen_at DESC
+    LIMIT ?
+  `).bind(backfillLimit).all<{ id: string }>();
+  await enqueueEnrich(env, null, backfill.results.map(row => row.id));
+  summary.queuedBackfill = backfill.results.length;
+
+  console.log('Maintenance:', JSON.stringify(summary));
+  return summary;
+}

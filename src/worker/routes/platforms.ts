@@ -44,9 +44,9 @@ platformsRoute.get('/:id', async (c) => {
       SELECT 
         COUNT(*) as total_products,
         COUNT(CASE WHEN is_sold = 0 THEN 1 END) as active_products,
-        MIN(price_current_cents) as min_price,
-        MAX(price_current_cents) as max_price,
-        AVG(price_current_cents) as avg_price,
+        MIN(price_chf_cents) as min_price,
+        MAX(price_chf_cents) as max_price,
+        AVG(price_chf_cents) as avg_price,
         MAX(scraped_at) as last_scraped
       FROM products 
       WHERE platform_id = ?
@@ -74,14 +74,14 @@ platformsRoute.get('/:id/stats', async (c) => {
       SELECT 
         COUNT(*) as total_products,
         COUNT(CASE WHEN is_sold = 0 THEN 1 END) as active_products,
-        COUNT(CASE WHEN material_cashmere_pct > 0 THEN 1 END) as cashmere_count,
-        COUNT(CASE WHEN material_alpaca_pct > 0 THEN 1 END) as alpaca_count,
-        COUNT(CASE WHEN material_camel_hair_pct > 0 THEN 1 END) as camel_count,
-        COUNT(CASE WHEN material_vicuna_pct > 0 THEN 1 END) as vicuna_count,
+        COUNT(CASE WHEN material_cashmere_pct <> 0 THEN 1 END) as cashmere_count,
+        COUNT(CASE WHEN material_alpaca_pct <> 0 THEN 1 END) as alpaca_count,
+        COUNT(CASE WHEN material_camel_hair_pct <> 0 THEN 1 END) as camel_count,
+        COUNT(CASE WHEN material_vicuna_pct <> 0 THEN 1 END) as vicuna_count,
         COUNT(CASE WHEN is_black = 0 THEN 1 END) as non_black_count,
-        MIN(price_current_cents) as min_price,
-        MAX(price_current_cents) as max_price,
-        AVG(price_current_cents) as avg_price,
+        MIN(price_chf_cents) as min_price,
+        MAX(price_chf_cents) as max_price,
+        AVG(price_chf_cents) as avg_price,
         MAX(scraped_at) as last_scraped,
         MAX(listed_at) as latest_listing
       FROM products 

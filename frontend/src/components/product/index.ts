@@ -1,1 +1,1 @@
-export { ProductCard, ProductGrid } from './ProductCard';
+export { ProductCard, ProductGrid, ConfirmationBadges } from './ProductCard';

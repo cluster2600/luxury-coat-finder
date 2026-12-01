@@ -29,6 +29,8 @@ export interface SearchFilters {
   preferredConditions: string[];
   shipsToCountry: string | null;
   platforms: string[];
+  /** Hide listings whose size or length is unknown. */
+  strict: boolean;
   sortBy: SortBy;
   sortOrder: 'asc' | 'desc';
   page: number;
@@ -87,9 +89,19 @@ export interface Product {
   priceCurrentCents: number | null;
   priceCurrency: string;
   discountPct?: number;
+  /** Price converted to CHF (cents). */
+  priceChfCents?: number | null;
+  /** CHF price, e.g. "CHF 1,295". */
   formattedPrice?: string;
   formattedOriginalPrice?: string | null;
+  /** Price in the listing's own currency, e.g. "$1,620". */
+  formattedSourcePrice?: string | null;
   discountLabel?: string;
+
+  isCoat?: boolean | null;
+  sizeConfirmed?: boolean;
+  lengthConfirmed?: boolean;
+  enrichedAt?: string | null;
 
   condition: string | null;
   conditionNotes?: string | null;
@@ -150,26 +162,41 @@ export interface ScrapeJob {
 }
 
 export interface UserPreferences {
-  userId: string;
-  materials: MaterialType[];
+  targetMaterials: string[];
   excludedColors: string[];
   targetSizeEu: string;
   minLengthCm: number;
+  /** CHF cents */
   maxPriceCents: number | null;
   preferredBrands: string[];
   preferredConditions: string[];
-  shipsToCountry: string | null;
-  platforms: string[];
-  emailAlerts: boolean;
+  notificationsEnabled: boolean;
 }
 
-export interface SavedProduct {
-  id: string;
-  userId: string;
-  productId: string;
-  product?: Product;
-  notes?: string | null;
+/** A formatted product returned by /api/me/saved, plus when it was saved. */
+export interface SavedProduct extends Product {
   savedAt: string;
+  notes?: string | null;
+}
+
+export type AlertKind = 'new_match' | 'price_drop' | 'sold';
+
+export interface Alert {
+  id: string;
+  kind: AlertKind;
+  productId: string;
+  message: string;
+  createdAt: string;
+  readAt: string | null;
+  product: Product | null;
+}
+
+export interface Facets {
+  platforms: Record<string, number>;
+  brands: Record<string, number>;
+  materials: Record<string, number>;
+  conditions: Record<string, number>;
+  sizes: Record<string, number>;
 }
 
 export interface ApiResponse<T> {

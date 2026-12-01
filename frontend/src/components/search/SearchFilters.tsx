@@ -38,30 +38,19 @@ const COLORS = ['black', 'navy', 'dark brown', 'charcoal', 'dark grey'];
 
 const PRICE_RANGES = [
   { value: '', label: 'Any price' },
-  { value: '50000', label: 'Under €500' },
-  { value: '100000', label: 'Under €1,000' },
-  { value: '200000', label: 'Under €2,000' },
-  { value: '500000', label: 'Under €5,000' },
-  { value: '1000000', label: 'Under €10,000' },
+  { value: '50000', label: 'Under CHF 500' },
+  { value: '100000', label: 'Under CHF 1,000' },
+  { value: '200000', label: 'Under CHF 2,000' },
+  { value: '500000', label: 'Under CHF 5,000' },
+  { value: '1000000', label: 'Under CHF 10,000' },
 ];
 
+// Only the platforms that are actually scraped. Sanpetuna is added per product URL.
 const PLATFORMS = [
   { id: 'vestiaire', name: 'Vestiaire Collective' },
-  { id: 'therealreal', name: 'The RealReal' },
   { id: 'grailed', name: 'Grailed' },
-  { id: 'farfetch_preowned', name: 'Farfetch Pre-Owned' },
-  { id: 'netaporter_preowned', name: 'Net-a-Porter Pre-Owned' },
-  { id: 'ssense_preowned', name: 'SSENSE Pre-Owned' },
-  { id: 'mytheresa_preowned', name: 'MyTheresa Pre-Owned' },
-  { id: 'matches_preowned', name: 'MatchesFashion Pre-Owned' },
-  { id: 'rebag', name: 'Rebag' },
-  { id: 'fashionphile', name: 'Fashionphile' },
-  { id: 'videdressing', name: 'Videdressing' },
-  { id: 'luxurygaragesale', name: 'Luxury Garage Sale' },
-  { id: 'ebay', name: 'eBay Luxury' },
   { id: 'vinted', name: 'Vinted' },
-  { id: 'yoox', name: 'YOOX' },
-  { id: 'theoutnet', name: 'The Outnet' },
+  { id: 'sanpetuna', name: 'Sanpetuna' },
 ];
 
 const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
@@ -107,6 +96,7 @@ export const SearchFilters = ({
       preferredConditions: [],
       shipsToCountry: null,
       platforms: [],
+      strict: false,
       sortBy: 'relevance',
       sortOrder: 'desc',
       page: 1,
@@ -118,7 +108,7 @@ export const SearchFilters = ({
       case 'materials':
         return materials.length;
       case 'size':
-        return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0);
+        return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0) + (filters.strict ? 1 : 0);
       case 'color':
         return excludedColors.length;
       case 'price':
@@ -233,6 +223,15 @@ export const SearchFilters = ({
                 ))}
               </div>
             </div>
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-luxury-700">
+              <input
+                type="checkbox"
+                checked={filters.strict}
+                onChange={e => onFiltersChange({ strict: e.target.checked, page: 1 })}
+                className="mt-0.5 h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
+              />
+              <span>Only confirmed size &amp; length <span className="block text-xs text-luxury-500">Otherwise listings with an unknown size or length are shown lower down.</span></span>
+            </label>
           </Section>
         )}
 
@@ -264,7 +263,7 @@ export const SearchFilters = ({
         )}
 
         {activeTab === 'price' && (
-          <Section title="Price range" description="Set your maximum budget.">
+          <Section title="Price range" description="Maximum budget in CHF (prices are converted from the listing currency).">
             <select
               value={filters.maxPriceCents ? String(filters.maxPriceCents) : ''}
               onChange={e => onFiltersChange({

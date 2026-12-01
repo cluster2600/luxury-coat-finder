@@ -14,24 +14,23 @@ not_found_handling = "single-page-application"
 binding = "DB"
 database_name = "luxury-coat-finder"
 database_id = "74e3c086-6a12-4454-99f0-6000af99505a"
+migrations_dir = "migrations"
 
 # R2 Bucket for images
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "luxury-coat-images"
 
-# KV Namespaces
+# KV namespace (FX rate cache)
 [[kv_namespaces]]
 binding = "CACHE"
 id = "363de346e5ae4340b5bc2193839b5ee4"
 
-[[kv_namespaces]]
-binding = "RATE_LIMIT"
-id = "31b0576f161941038e9c580be969919a"
-
-[[kv_namespaces]]
-binding = "SESSIONS"
-id = "7580bea1d8d84f42a9019b4575c79931"
+# Per-IP API rate limit (100 requests / 60 s), enforced at the edge
+[[ratelimits]]
+name = "API_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 100, period = 60 }
 
 # Queues for async scraping (Wrangler v4 format)
 [[queues.producers]]
@@ -44,6 +43,8 @@ max_batch_size = 10
 max_batch_timeout = 30
 max_retries = 3
 dead_letter_queue = "luxury-coat-scrape-dlq"
+# Each consumer runs up to 3 browser sessions; cap parallel consumers too.
+max_concurrency = 2
 
 # Browser Rendering for scraping JS-heavy sites
 [browser]
@@ -61,7 +62,10 @@ crons = ["0 */6 * * *"]  # Every 6 hours
 [vars]
 ENVIRONMENT = "production"
 LOG_LEVEL = "info"
-MAX_CONCURRENT_SCRAPERS = "5"
+MAX_CONCURRENT_SCRAPERS = "3"
+# Secrets (set with `npx wrangler secret put <NAME>`, never committed):
+#   ADMIN_TOKEN        bearer token for /api/me and /api/scrape
+#   ALERT_WEBHOOK_URL  optional, ntfy-compatible URL that receives alerts
 SCRAPE_TIMEOUT_MS = "120000"
 
 # Observability

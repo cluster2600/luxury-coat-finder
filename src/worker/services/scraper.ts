@@ -1,6 +1,22 @@
 import type { Env, ScrapeQueueMessage } from '../types';
-import { detectColor, extractMaterials, parsePrice } from '../utils/search';
+import {
+  classifyCoat,
+  detectColor,
+  extractMaterials,
+  hasTargetMaterial,
+  MATERIAL_KEYS,
+  parseExplicitEuSize,
+  parseExplicitLength,
+  parsePrice,
+  parseSizeField,
+  validEuSize,
+  validLength,
+  normaliseBrand,
+} from '../utils/parse';
 import { generateProductId } from '../utils/format';
+import { getRatesToChf, toChfCents } from '../utils/fx';
+import { compositionToText, extractListingFacts } from './ai-extract';
+import { evaluateProductAlerts } from './alerts';
 
 interface ScrapedProduct {
   externalId: string;
@@ -11,7 +27,8 @@ interface ScrapedProduct {
   priceText?: string | null;
   originalPriceText?: string | null;
   condition?: string | null;
-  sizeText?: string | null;
+  /** Text of a dedicated size field on the card (a bare "52" there is a size). */
+  sizeField?: string | null;
   images: string[];
   sellerLocation?: string | null;
   listedAt?: string | null;
@@ -56,18 +73,34 @@ interface AiSearchExtraction {
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+/** Detail pages are re-read at most this often (prices and sold status change). */
+export const ENRICH_REFRESH_DAYS = 7;
+/** Detail pages queued per search job. */
+const ENRICH_PER_JOB = 25;
+
 export function productIdFromUrl(platformId: string, productUrl: string): string {
   return generateProductId(platformId, externalIdFromUrl(new URL(productUrl), platformId));
 }
 
 export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env): Promise<void> {
+  if (message.kind === 'enrich' && message.productId) {
+    await enrichProduct(env, message.productId);
+    return;
+  }
+
   const { jobId, platformId, searchQuery, maxPages = 1 } = message;
   const startedAt = Date.now();
   const errors: string[] = [];
   let products: ScrapedProduct[] = [];
-  let productsFound = 0;
   let productsNew = 0;
   let productsUpdated = 0;
+
+  // A job cancelled while it sat in the queue must not run.
+  const job = await env.DB.prepare('SELECT status FROM scrape_jobs WHERE id = ?').bind(jobId).first<{ status: string }>();
+  if (job && job.status !== 'pending') {
+    console.log(`Skipping job ${jobId}: status ${job.status}`);
+    return;
+  }
 
   try {
     await env.DB.prepare(`UPDATE scrape_jobs SET status = 'running', started_at = ? WHERE id = ?`)
@@ -78,21 +111,18 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
       .bind(platformId)
       .first<PlatformRow>();
     if (!platform) throw new Error(`Platform ${platformId} not found or inactive`);
+    const rates = await getRatesToChf(env);
 
     const detailUrl = typeof message.searchParams?.productUrl === 'string' ? message.searchParams.productUrl : null;
     if (detailUrl) {
-      const result = await scrapeDetailListing(env, platform, detailUrl);
-      productsFound = 1;
-      if (result === 'new') productsNew = 1;
-      else productsUpdated = 1;
-      await finishJob(env, jobId, 'completed', productsFound, productsNew, productsUpdated, errors, startedAt);
+      const result = await scrapeDetailListing(env, platform, detailUrl, rates);
+      await finishJob(env, jobId, 'completed', 1, result === 'new' ? 1 : 0, result === 'updated' ? 1 : 0, errors, startedAt);
       return;
     }
 
     const selector = platform.selector_config ? JSON.parse(platform.selector_config) : {};
     if (!selector.productCard) throw new Error(`Platform ${platformId} has no product-card selector`);
 
-    // Browser Rendering renders JavaScript and returns the actual matched cards.
     // Cap work per job so a scheduled batch cannot hold a queue consumer open indefinitely.
     const pageCount = Math.max(1, Math.min(maxPages, 2));
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
@@ -120,9 +150,13 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 
     products = dedupeProducts(products).filter(product => !isPlaceholderListing(product));
 
-    for (const product of products) {
+    // Clearly-not-a-coat listings (sneakers, keychains, scarves) are not stored at all.
+    const coats = products.filter(product => classifyCoat(product.title) !== false);
+    const skipped = products.length - coats.length;
+
+    for (const product of coats) {
       try {
-        const result = await saveProduct(product, platformId, env);
+        const result = await saveProduct(product, platformId, env, rates);
         if (result === 'new') productsNew++;
         if (result === 'updated') productsUpdated++;
       } catch (error) {
@@ -130,31 +164,56 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
       }
     }
 
-    // Search cards normally omit measurements. Enrich a bounded number of relevant
-    // candidates from their real detail pages; unknown values stay NULL and are
-    // therefore excluded by strict size/length searches.
-    const candidates = products
-      .filter(product => hasTargetMaterial(product.title) && !detectColor(product.title).isBlack)
-      .sort((a, b) => {
-        const aSize = parseExplicitEuSize(a.sizeText || a.title) === '52' ? 1 : 0;
-        const bSize = parseExplicitEuSize(b.sizeText || b.title) === '52' ? 1 : 0;
-        const aLength = parseExplicitLength(a.title) !== null ? 1 : 0;
-        const bLength = parseExplicitLength(b.title) !== null ? 1 : 0;
-        return (bSize + bLength) - (aSize + aLength);
-      })
-      .slice(0, 6);
-    for (const product of candidates) {
-      try {
-        await enrichFromDetailPage(product, platformId, env);
-      } catch (error) {
-        errors.push(`Detail ${product.externalId}: ${errorMessage(error)}`);
-      }
-    }
+    const queued = await queueEnrichment(env, platformId, coats);
+    if (skipped) console.log(`Job ${jobId}: skipped ${skipped} non-coat listings, queued ${queued} detail reads`);
 
     await finishJob(env, jobId, 'completed', products.length, productsNew, productsUpdated, errors, startedAt);
   } catch (error) {
     errors.push(errorMessage(error));
     await finishJob(env, jobId, 'failed', products.length, productsNew, productsUpdated, errors, startedAt);
+  }
+}
+
+/**
+ * Search cards rarely state size, length or composition, so every plausible
+ * candidate gets its detail page read (once per ENRICH_REFRESH_DAYS).
+ * Listings that already name a target fibre go first.
+ */
+async function queueEnrichment(env: Env, platformId: string, products: ScrapedProduct[]): Promise<number> {
+  const candidates = products
+    .filter(product => !detectColor(product.title).isBlack)
+    .sort((a, b) => Number(hasTargetMaterial(extractMaterials(b.title))) - Number(hasTargetMaterial(extractMaterials(a.title))));
+  if (candidates.length === 0) return 0;
+
+  const ids = candidates.map(product => generateProductId(platformId, product.externalId));
+  const cutoff = new Date(Date.now() - ENRICH_REFRESH_DAYS * 86400_000).toISOString();
+  const fresh = new Set<string>();
+  // D1 caps bound parameters per statement; chunk the lookup.
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const rows = await env.DB.prepare(
+      `SELECT id FROM products WHERE id IN (${chunk.map(() => '?').join(',')}) AND enriched_at IS NOT NULL AND enriched_at > ?`,
+    ).bind(...chunk, cutoff).all<{ id: string }>();
+    rows.results.forEach(row => fresh.add(row.id));
+  }
+
+  const toQueue = ids.filter(id => !fresh.has(id)).slice(0, ENRICH_PER_JOB);
+  await enqueueEnrich(env, platformId, toQueue);
+  return toQueue.length;
+}
+
+export async function enqueueEnrich(env: Env, platformId: string | null, productIds: string[]): Promise<void> {
+  for (let i = 0; i < productIds.length; i += 100) {
+    const batch = productIds.slice(i, i + 100).map(productId => ({
+      body: {
+        kind: 'enrich' as const,
+        productId,
+        jobId: `enrich_${productId}`,
+        platformId: platformId ?? productId.split(':')[0],
+        searchQuery: '',
+      },
+    }));
+    if (batch.length) await env.SCRAPE_QUEUE.sendBatch(batch);
   }
 }
 
@@ -171,7 +230,7 @@ async function scrapeCards(env: Env, url: string, selector: string): Promise<Bro
     actionTimeout: 60000,
     bestAttempt: true,
     cacheTTL: 0,
-  });
+  } as any);
 
   if (!response.ok) {
     const body = (await response.text()).slice(0, 500);
@@ -197,7 +256,7 @@ async function extractListingsWithAi(
     actionTimeout: 60000,
     bestAttempt: true,
     cacheTTL: 0,
-  });
+  } as any);
   if (!response.ok) throw new Error(`AI search extraction HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const payload = await response.json<{ success: boolean; result?: AiSearchExtraction }>();
   const result = payload.result || {};
@@ -215,7 +274,7 @@ async function extractListingsWithAi(
         brand: listing.brand || null,
         priceText: listing.price_text || null,
         originalPriceText: listing.original_price_text || null,
-        sizeText: listing.size_text || listing.title,
+        sizeField: listing.size_text || null,
         condition: listing.condition || null,
         images: listing.image_url ? [listing.image_url] : [],
         sellerLocation: listing.seller_location || null,
@@ -244,9 +303,9 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
   let priceText = '';
   let originalPriceText = '';
   let condition = '';
-  let sizeText = '';
+  let sizeField = '';
   let sellerLocation = '';
-  let href = attribute(card, 'href') || extractHref(html);
+  const href = attribute(card, 'href') || extractHref(html);
 
   if (platform.id === 'vestiaire') {
     brand = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__brand'));
@@ -256,13 +315,13 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
       extractByAttribute(html, 'data-cy', 'productCard__text__price__discount') ||
       extractByAttribute(html, 'data-cy', 'productCard__price'),
     );
-    sizeText = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__size'));
+    sizeField = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__size'));
     sellerLocation = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__location'));
   } else if (platform.id === 'grailed') {
     brand = cleanText(extractClassPrefix(html, 'UserItem_designer__'));
     const name = cleanText(extractClassPrefix(html, 'UserItem_title__'));
     title = [brand, name].filter(Boolean).join(' ');
-    sizeText = cleanText(extractClassPrefix(html, 'UserItem_size__'));
+    sizeField = cleanText(extractClassPrefix(html, 'UserItem_size__'));
     priceText = cleanText(extractByAttribute(html, 'data-testid', 'Current'));
     originalPriceText = cleanText(extractByAttribute(html, 'data-testid', 'Original'));
   } else if (platform.id === 'vinted') {
@@ -273,8 +332,9 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
       || cleanText(extractAttributeEnding(html, 'data-testid', '--description-title'));
     brand = cleanText(alt.match(/,\s*Brand:\s*([^,]+)/i)?.[1] || '') || null;
     priceText = cleanText(extractAttributeEnding(html, 'data-testid', '--price-text'));
-    sizeText = cleanText(extractAttributeEnding(html, 'data-testid', '--description-subtitle'));
-    condition = sizeText.split('·').slice(1).join('·').trim();
+    const subtitle = cleanText(extractAttributeEnding(html, 'data-testid', '--description-subtitle'));
+    sizeField = alt.match(/,\s*Size:\s*([^,]+)/i)?.[1]?.trim() || subtitle;
+    condition = subtitle.split('·').slice(1).join('·').trim();
   } else {
     title = cleanText(
       extractClass(html, 's-item__title') ||
@@ -299,17 +359,16 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
   // Tracking parameters do not identify a different product.
   url.search = '';
 
-  const externalId = externalIdFromUrl(url, platform.id);
   const image = extractImage(html);
   return {
-    externalId,
+    externalId: externalIdFromUrl(url, platform.id),
     url: url.toString(),
     title,
     brand,
     priceText,
     originalPriceText,
     condition,
-    sizeText: sizeText || title,
+    sizeField: sizeField || null,
     images: image ? [image] : [],
     sellerLocation,
   };
@@ -337,7 +396,7 @@ function extractAttributeEnding(html: string, attribute: string, ending: string)
 }
 
 function attribute(card: BrowserElement, name: string): string {
-  return card.attributes?.find(attribute => attribute.name === name)?.value ?? '';
+  return card.attributes?.find(attr => attr.name === name)?.value ?? '';
 }
 
 function extractTag(html: string, tag: string): string {
@@ -345,7 +404,7 @@ function extractTag(html: string, tag: string): string {
 }
 
 function extractPrice(html: string): string {
-  return html.match(/(?:[$€£¥]\s*[\d,.]+|[\d,.]+\s*(?:EUR|USD|GBP))/i)?.[0] ?? '';
+  return html.match(/(?:[$€£¥]\s*[\d,.]+|[\d,.]+\s*(?:EUR|USD|GBP|CHF))/i)?.[0] ?? '';
 }
 
 function extractHref(html: string): string {
@@ -411,23 +470,40 @@ function dedupeProducts(products: ScrapedProduct[]): ScrapedProduct[] {
   });
 }
 
-function hasTargetMaterial(text: string): boolean {
-  const materials = extractMaterials(text);
-  return Boolean(materials.cashmere || materials.alpaca || materials.camel_hair || materials.vicuna);
+/** Adds a price_history row when the price differs from the last recorded one. */
+async function recordPrice(env: Env, productId: string, cents: number | null, currency: string): Promise<void> {
+  if (cents === null) return;
+  const last = await env.DB.prepare('SELECT price_cents, currency FROM price_history WHERE product_id = ? ORDER BY recorded_at DESC LIMIT 1')
+    .bind(productId)
+    .first<{ price_cents: number; currency: string }>();
+  if (last && last.price_cents === cents && last.currency === currency) return;
+  await env.DB.prepare('INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(crypto.randomUUID(), productId, cents, currency, new Date().toISOString())
+    .run();
 }
 
-async function saveProduct(product: ScrapedProduct, platformId: string, env: Env): Promise<'new' | 'updated'> {
+async function saveProduct(
+  product: ScrapedProduct,
+  platformId: string,
+  env: Env,
+  rates: Record<string, number>,
+): Promise<'new' | 'updated'> {
   const id = generateProductId(platformId, product.externalId);
   const now = new Date().toISOString();
-  const existing = await env.DB.prepare('SELECT id FROM products WHERE id = ?').bind(id).first();
+  const existing = await env.DB.prepare('SELECT id, enriched_at FROM products WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; enriched_at: string | null }>();
   const text = `${product.title} ${product.description || ''}`;
   const materials = extractMaterials(text);
   const color = detectColor(text);
   const price = parsePrice(product.priceText || '');
   const originalPrice = parsePrice(product.originalPriceText || '');
   const currentCents = price?.current ?? null;
+  const currency = price?.currency || 'EUR';
   const originalCents = originalPrice?.current ?? currentCents;
   const images = product.images.filter(Boolean);
+  const sizeEu = parseSizeField(product.sizeField) ?? parseExplicitEuSize(product.title);
+  const length = parseExplicitLength(product.title);
 
   const row: Record<string, unknown> = {
     id,
@@ -435,74 +511,52 @@ async function saveProduct(product: ScrapedProduct, platformId: string, env: Env
     external_id: product.externalId,
     url: product.url,
     title: product.title,
-    brand: product.brand || null,
-    model: null,
+    brand: normaliseBrand(product.brand),
     description: product.description || null,
-    material_cashmere_pct: materials.cashmere || 0,
-    material_alpaca_pct: materials.alpaca || 0,
-    material_camel_hair_pct: materials.camel_hair || 0,
-    material_vicuna_pct: materials.vicuna || 0,
-    material_wool_pct: materials.wool || 0,
-    material_silk_pct: materials.silk || 0,
-    material_other: '[]',
     color_primary: color.primary,
-    color_secondary: color.secondary,
     color_hex: color.hex,
     is_black: color.isBlack ? 1 : 0,
-    size_eu: parseExplicitEuSize(product.sizeText || product.title),
-    size_us: null,
-    size_uk: null,
-    size_it: null,
-    size_fr: null,
-    size_jp: null,
-    size_measured_chest_cm: null,
-    size_measured_waist_cm: null,
-    size_measured_length_cm: parseExplicitLength(product.sizeText || product.title),
-    size_measured_sleeve_cm: null,
-    size_fit: null,
-    length_cm: parseExplicitLength(product.sizeText || product.title),
-    chest_cm: null,
-    shoulder_cm: null,
-    sleeve_cm: null,
+    is_coat: (() => {
+      const coat = classifyCoat(product.title);
+      return coat === null ? null : coat ? 1 : 0;
+    })(),
+    size_eu: sizeEu,
+    size_measured_length_cm: length,
+    length_cm: length,
     price_original_cents: originalCents,
     price_current_cents: currentCents,
-    price_currency: price?.currency || 'EUR',
+    price_currency: currency,
+    price_chf_cents: toChfCents(currentCents, currency, rates),
     discount_pct: originalCents && currentCents && originalCents > currentCents
       ? Math.round(((originalCents - currentCents) / originalCents) * 100)
       : 0,
     condition: product.condition || null,
-    condition_notes: null,
     image_urls: JSON.stringify(images),
     thumbnail_url: images[0] || null,
     seller_location: product.sellerLocation || null,
     ships_to: '[]',
-    shipping_cost_cents: null,
-    ships_from: null,
     listed_at: product.listedAt || now,
     scraped_at: now,
     last_seen_at: now,
     is_active: 1,
-    is_sold: 0,
-    material_score: 0,
-    size_score: 0,
-    length_score: 0,
     color_score: color.isBlack ? 0 : 1,
-    total_score: 0,
   };
+  for (const key of MATERIAL_KEYS) row[`material_${key}_pct`] = materials[key] ?? 0;
 
   if (existing) {
-    // A fresh card must not erase richer detail-page facts with NULL/zero values.
-    for (const key of [
-      'brand', 'description', 'color_primary', 'color_secondary', 'color_hex',
-      'size_eu', 'length_cm', 'size_measured_length_cm', 'price_original_cents',
-      'price_current_cents', 'condition', 'thumbnail_url', 'seller_location',
-    ]) {
-      if (row[key] === null) delete row[key];
+    // Seeing the card again proves the listing is still up; it must not
+    // overwrite facts read from the detail page with thinner card guesses.
+    delete row.listed_at;
+    if (existing.enriched_at) {
+      for (const key of ['title', 'brand', 'description', 'color_primary', 'color_hex', 'is_black', 'color_score', 'is_coat',
+        'size_eu', 'size_measured_length_cm', 'length_cm', 'condition', 'image_urls', 'thumbnail_url', 'seller_location']) {
+        delete row[key];
+      }
+      for (const key of MATERIAL_KEYS) delete row[`material_${key}_pct`];
+    } else {
+      for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
+      if (images.length === 0) delete row.image_urls;
     }
-    for (const key of Object.keys(row)) {
-      if (key.startsWith('material_') && key !== 'material_other' && row[key] === 0) delete row[key];
-    }
-    if (images.length === 0) delete row.image_urls;
   }
 
   const columns = Object.keys(row);
@@ -512,23 +566,19 @@ async function saveProduct(product: ScrapedProduct, platformId: string, env: Env
      ON CONFLICT(id) DO UPDATE SET ${assignments}`,
   ).bind(...Object.values(row)).run();
 
-  if (!existing && currentCents !== null) {
-    await env.DB.prepare('INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(`price_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, id, currentCents, price?.currency || 'EUR', now)
-      .run();
-  }
+  await recordPrice(env, id, currentCents, currency);
   return existing ? 'updated' : 'new';
 }
 
-async function scrapeDetailListing(env: Env, platform: PlatformRow, productUrl: string): Promise<'new' | 'updated'> {
+async function scrapeDetailListing(
+  env: Env,
+  platform: PlatformRow,
+  productUrl: string,
+  rates: Record<string, number>,
+): Promise<'new' | 'updated'> {
   const url = new URL(productUrl);
-  const expectedHosts: Record<string, string> = {
-    vestiaire: 'vestiairecollective.com',
-    vinted: 'vinted.com',
-    grailed: 'grailed.com',
-    sanpetuna: 'sanpetuna.com',
-  };
-  if (expectedHosts[platform.id] && !url.hostname.endsWith(expectedHosts[platform.id])) {
+  const expectedHost = new URL(platform.base_url).hostname.replace(/^www\./, '');
+  if (!url.hostname.endsWith(expectedHost)) {
     throw new Error(`Detail URL does not belong to ${platform.name}`);
   }
   url.search = '';
@@ -542,25 +592,28 @@ async function scrapeDetailListing(env: Env, platform: PlatformRow, productUrl: 
     externalId: externalIdFromUrl(url, platform.id),
     url: url.toString(),
     title: slug || 'Coat',
-    sizeText: slug,
     images: [],
   };
-  const result = await saveProduct(product, platform.id, env);
+  const result = await saveProduct(product, platform.id, env, rates);
+  const productId = generateProductId(platform.id, product.externalId);
   try {
-    await enrichFromDetailPage(product, platform.id, env);
+    await enrichProduct(env, productId, { throwOnFailure: true, rates });
   } catch (error) {
-    await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?')
-      .bind(generateProductId(platform.id, product.externalId))
-      .run();
+    await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(productId).run();
     throw error;
   }
   return result;
 }
 
-async function enrichFromDetailPage(product: ScrapedProduct, platformId: string, env: Env): Promise<void> {
+interface DetailPage {
+  text: string;
+  html: string;
+}
+
+async function fetchDetailPage(env: Env, url: string): Promise<DetailPage> {
   const response = await env.BROWSER.quickAction('scrape', {
     browser: 'kitesurf',
-    url: product.url,
+    url,
     elements: [{ selector: 'body' }],
     userAgent: USER_AGENT,
     viewport: { width: 1440, height: 1200 },
@@ -569,120 +622,166 @@ async function enrichFromDetailPage(product: ScrapedProduct, platformId: string,
     actionTimeout: 60000,
     bestAttempt: true,
     cacheTTL: 0,
-  });
-  if (!response.ok) throw new Error(`Kitesurf detail HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  } as any);
+  if (!response.ok) throw new Error(`Detail page HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const payload = await response.json<BrowserScrapeResponse>();
   const body = payload.result?.[0]?.results?.[0];
-  if (!body?.text) throw new Error('Kitesurf returned no detail-page text');
-
+  if (!body?.text) throw new Error('Browser returned no detail-page text');
   // Recommendations below the listing are not facts about this product.
-  const text = body.text.split(/\n(?:You may also like|Similar items|Shop and sell safely)/i)[0];
-  const html = body.html || '';
-  const materialText = labeledValue(text, 'Material|Composition');
-  const breadcrumbBrand = platformId === 'sanpetuna' ? text.match(/HOME\s*\/\s*([^\n/]+)\s*\/\s*COAT/i)?.[1]?.trim() : null;
-  const labelBrand = labeledValue(text, 'Designer|Brand');
-  const headingForBrand = cleanText(extractTag(html, 'h1'));
-  const headingIndex = headingForBrand ? text.indexOf(headingForBrand) : -1;
-  const previousLine = headingIndex > 0
-    ? text.slice(0, headingIndex).trim().split('\n').map(line => line.trim()).filter(Boolean).pop() || null
-    : null;
-  const previousLineBrand = previousLine
-    && previousLine.length > 1
-    && previousLine.length <= 60
-    && !/^(?:S|SANPETUNA|Cart|Home|ZOOM|VIEW ALL)/i.test(previousLine)
-    && !/\d|CHF|EUR|USD|\//.test(previousLine)
-    ? previousLine
-    : null;
-  const brand = platformId === 'sanpetuna'
-    ? breadcrumbBrand || previousLineBrand || (labelBrand && labelBrand.length > 1 ? labelBrand : null)
-    : labelBrand;
-  const heading = cleanText(extractTag(html, 'h1'));
-  const titleColor = platformId === 'sanpetuna'
-    ? heading.match(/^(Gray|Grey|Navy|Blue|Brown|Beige|Camel|Green|Red|Burgundy|Taupe|Off-White)\b/i)?.[1] || null
-    : null;
-  const color = labeledValue(text, 'Color|Colour') || titleColor;
-  const condition = labeledValue(text, 'Condition');
-  const location = labeledValue(text, 'Location');
-  const description = text.match(/\bDESCRIPTION\b\s*([\s\S]*?)(?:\bRead more\b|\bDETAILS\b)/i)?.[1]?.trim() || null;
-  const sizeMatch = text.match(/\b(\d{2}(?:\s*[-–]\s*\d{2})?)\s*(?:IT|FR|EU|DE)/i)
-    || text.match(/(?:EU|IT|FR|DE)\s*(\d{2}(?:\s*[-–]\s*\d{2})?)/i);
-  const size = validEuSize(sizeMatch?.[1]);
-  const length = parseExplicitLength(text);
-  const materials = extractMaterials(`${materialText}\n${description || ''}`);
-  const onlyTrim = !materialText && /cashmere[-\s]*lined|cashmere[^.\n]*(?:collar|trim|lining)/i.test(text);
-  const unavailable = /(?:^|\n)\s*Removed!|\bSold at\b|\bno longer available\b|\bVariant sold out or unavailable\b|\bSold out\b/i.test(text);
-  const updates: Record<string, unknown> = {
-    scraped_at: new Date().toISOString(),
-    is_active: unavailable ? 0 : 1,
-    is_sold: unavailable ? 1 : 0,
-  };
+  const text = body.text.split(/\n(?:You may also like|Similar items|Shop and sell safely|More from this seller|Member's items)/i)[0];
+  return { text, html: body.html || '' };
+}
 
-  if (heading) updates.title = brand && !heading.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${heading}` : heading;
-  if (platformId === 'sanpetuna') updates.brand = brand;
-  else setIfText(updates, 'brand', brand);
-  setIfText(updates, 'description', description);
-  setIfText(updates, 'condition', condition);
-  setIfText(updates, 'seller_location', location?.split(', from the seller')[0]);
-  if (color) {
-    updates.color_primary = color;
-    updates.is_black = /\bblack\b/i.test(color) ? 1 : 0;
-    updates.color_score = updates.is_black ? 0 : 1;
+interface ProductForEnrichment {
+  id: string;
+  platform_id: string;
+  url: string;
+  title: string;
+  external_id: string;
+  price_chf_cents: number | null;
+  is_sold: number;
+}
+
+/**
+ * Reads one product's detail page and fills in what the search card could not
+ * tell: composition, size, length, colour, whether it is a coat, sold status.
+ * Regex parsers handle explicit labelled facts; Workers AI reads the rest.
+ */
+export async function enrichProduct(
+  env: Env,
+  productId: string,
+  options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
+): Promise<void> {
+  const product = await env.DB.prepare('SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold FROM products WHERE id = ?')
+    .bind(productId)
+    .first<ProductForEnrichment>();
+  if (!product) return;
+  const now = new Date().toISOString();
+
+  let page: DetailPage;
+  try {
+    page = await fetchDetailPage(env, product.url);
+  } catch (error) {
+    // Mark as attempted so a broken page is not re-queued every run.
+    await env.DB.prepare('UPDATE products SET enriched_at = ? WHERE id = ?').bind(now, productId).run();
+    if (options.throwOnFailure) throw error;
+    console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
+    return;
   }
+
+  const rates = options.rates ?? await getRatesToChf(env);
+  const { text, html } = page;
+  const platformId = product.platform_id;
+  const heading = cleanText(extractTag(html, 'h1'));
+  const title = heading || product.title;
+  const facts = await extractListingFacts(env, title, text);
+
+  const updates: Record<string, unknown> = { scraped_at: now, enriched_at: now };
+
+  // Brand
+  const breadcrumbBrand = platformId === 'sanpetuna' ? text.match(/HOME\s*\/\s*([^\n/]+)\s*\/\s*COAT/i)?.[1]?.trim() : null;
+  const brand = normaliseBrand(breadcrumbBrand || labeledValue(text, 'Designer|Brand'));
+  if (brand) updates.brand = brand;
+  if (heading) updates.title = brand && !heading.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${heading}` : heading;
+
+  // Garment type: AI decides; the title heuristic is the fallback.
+  const titleCoat = classifyCoat(String(updates.title ?? product.title));
+  const isCoat = facts?.is_coat ?? titleCoat;
+  if (isCoat !== null) updates.is_coat = isCoat ? 1 : 0;
+
+  // Composition: labelled "Composition: …" first, then the AI, then the description.
+  const description = text.match(/\bDESCRIPTION\b\s*([\s\S]*?)(?:\bRead more\b|\bDETAILS\b)/i)?.[1]?.trim() || null;
+  const labelledComposition = labeledValue(text, 'Material|Materials|Composition|Fabric');
+  const aiComposition = facts?.composition.length ? compositionToText(facts.composition) : '';
+  const compositionSource = labelledComposition || aiComposition || description || '';
+  const trimOnly = !labelledComposition && !aiComposition && /cashmere[-\s]*lined|cashmere[^.\n]*(?:collar|trim|lining)/i.test(text);
+  if (compositionSource) {
+    const materials = extractMaterials(`${compositionSource} ${updates.title ?? product.title}`);
+    if (Object.keys(materials).length > 0) {
+      for (const key of MATERIAL_KEYS) updates[`material_${key}_pct`] = materials[key] ?? 0;
+    }
+  }
+  if (trimOnly) updates.material_cashmere_pct = 0;
+  setIfText(updates, 'description', description);
+
+  // Colour
+  const colourText = labeledValue(text, 'Color|Colour') || facts?.color || null;
+  if (colourText) {
+    const colour = detectColor(colourText);
+    updates.color_primary = colour.primary ?? colourText.slice(0, 40);
+    updates.color_hex = colour.hex;
+    updates.is_black = colour.isBlack ? 1 : 0;
+    updates.color_score = colour.isBlack ? 0 : 1;
+  }
+
+  // Size: explicit labelled size on the page, else the AI's EU size.
+  const labelledSize = labeledValue(text, 'Size|Taille|Taglia|Größe');
+  const size = (labelledSize ? parseSizeField(labelledSize) : null)
+    ?? parseExplicitEuSize(text.slice(0, 3000))
+    ?? validEuSize(facts?.size_eu);
   if (size) updates.size_eu = size;
+
+  // Length: explicit measurement only.
+  const length = parseExplicitLength(text) ?? validLength(facts?.length_cm);
   if (length !== null) {
     updates.length_cm = length;
     updates.size_measured_length_cm = length;
   }
 
-  if (materialText) {
-    for (const material of ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'wool', 'silk']) {
-      updates[`material_${material}_pct`] = materials[material] || 0;
-    }
-  }
-  if (onlyTrim) {
-    updates.material_cashmere_pct = 0;
-  }
+  setIfText(updates, 'condition', labeledValue(text, 'Condition') || facts?.condition);
+  setIfText(updates, 'seller_location', labeledValue(text, 'Location')?.split(', from the seller')[0]);
 
+  // Availability
+  const unavailable = /(?:^|\n)\s*Removed!|\bSold at\b|\bno longer available\b|\bVariant sold out or unavailable\b|\bSold out\b|\bThis item (?:is|has been) sold\b/i.test(text)
+    || facts?.sold === true;
+  updates.is_sold = unavailable ? 1 : 0;
+  updates.is_active = unavailable ? 0 : 1;
+
+  // Price
   const priceSegment = text.match(/Listed by[\s\S]{0,600}?(?:Sizing guide|Add to Bag|DETAILS|Details)/i)?.[0]
-    || (platformId === 'sanpetuna' ? text.slice(0, 2200) : '');
-  const priceMatches = [...priceSegment.matchAll(/(?:(?:CHF|EUR|USD|GBP)\s*\d[\d\s,.]*|\d[\d\s,.]*\s*(?:CHF|EUR|USD|GBP)|[$€£]\s*\d[\d,.]*)/gi)];
+    || text.slice(0, 2200);
+  const priceMatches = [...priceSegment.matchAll(/(?:(?:CHF|EUR|USD|GBP)\s*\d[\d\s,.']*|\d[\d\s,.']*\s*(?:CHF|EUR|USD|GBP)|[$€£]\s*\d[\d,.]*)/gi)];
+  let currentCents: number | null = null;
+  let currency = 'EUR';
   if (priceMatches.length > 0) {
     const current = parsePrice(platformId === 'sanpetuna' ? priceMatches[0][0] : priceMatches[priceMatches.length - 1][0]);
     const original = priceMatches.length > 1 ? parsePrice(priceMatches[0][0]) : null;
     if (current) {
+      currentCents = current.current;
+      currency = current.currency;
       updates.price_current_cents = current.current;
       updates.price_currency = current.currency;
-      updates.price_original_cents = original?.current || current.current;
-      updates.discount_pct = original && original.current > current.current
-        ? Math.round(((original.current - current.current) / original.current) * 100)
+      updates.price_chf_cents = toChfCents(current.current, current.currency, rates);
+      updates.price_original_cents = original && original.currency === current.currency && original.current > current.current
+        ? original.current
+        : current.current;
+      updates.discount_pct = updates.price_original_cents !== current.current
+        ? Math.round(((Number(updates.price_original_cents) - current.current) / Number(updates.price_original_cents)) * 100)
         : 0;
     }
   }
 
-  const images = extractDetailImages(html, product, platformId, heading);
+  const images = extractDetailImages(html, product.external_id, platformId, heading);
   if (images.length > 0) {
     updates.image_urls = JSON.stringify(images);
     updates.thumbnail_url = images[0];
   }
 
-  const meaningfulFields = ['size_eu', 'length_cm', 'price_current_cents', 'brand', 'material_cashmere_pct'];
-  if (!meaningfulFields.some(key => updates[key] !== undefined && updates[key] !== null)) {
-    throw new Error(`No verifiable listing fields found: ${text.slice(0, 240)}`);
-  }
-
   const keys = Object.keys(updates);
   await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
-    .bind(...Object.values(updates), generateProductId(platformId, product.externalId))
+    .bind(...Object.values(updates), productId)
     .run();
+  await recordPrice(env, productId, currentCents, currency);
+  await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
 }
 
 function labeledValue(text: string, labels: string): string | null {
-  const match = text.match(new RegExp(`(?:^|\\n)\\s*(?:${labels})\\s*:?\\s*([^\\n]+)`, 'i'));
+  const match = text.match(new RegExp(`(?:^|\\n)\\s*(?:${labels})\\s*:?[ \\t]*([^\\n]+)`, 'i'));
   const value = match?.[1]?.replace(/^\s*[|:]\s*/, '').replace(/(?:Sizing guide|More info|How we grade)$/i, '').trim();
   return value || null;
 }
 
-function extractDetailImages(html: string, product: ScrapedProduct, platformId: string, heading: string): string[] {
+function extractDetailImages(html: string, externalId: string, platformId: string, heading: string): string[] {
   const urls = new Set<string>();
   const sanpetunaFallback: string[] = [];
   for (const match of html.matchAll(/<img[^>]*>/gi)) {
@@ -691,7 +790,7 @@ function extractDetailImages(html: string, product: ScrapedProduct, platformId: 
     const url = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
     if (!/^https?:\/\//.test(url)) continue;
     if (platformId === 'vestiaire') {
-      if (url.includes('images.vestiairecollective.com') && url.includes(product.externalId)) urls.add(url);
+      if (url.includes('images.vestiairecollective.com') && url.includes(externalId)) urls.add(url);
     } else if (platformId === 'vinted' && /images\d*\.vinted\.net/.test(url)) {
       urls.add(url);
     } else if (platformId === 'grailed' && url.includes('media-assets.grailed.com')) {
@@ -709,41 +808,6 @@ function extractDetailImages(html: string, product: ScrapedProduct, platformId: 
     return [...new Set(sanpetunaFallback)].slice(0, 12);
   }
   return [...urls];
-}
-
-function parseExplicitEuSize(text: string): string | null {
-  const match = text.match(/\b(?:size|taille|taglia|gr(?:ö|o)(?:sse|ße)|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*)?(\d{2})\b/i)
-    || text.match(/\b(\d{2})\s*(?:eu|it|fr|de)\b/i);
-  return validEuSize(match?.[1]);
-}
-
-function parseExplicitLength(text: string): number | null {
-  const match = text.match(/(?:back\s*length|body\s*length|length|länge|longueur|lunghezza)\s*[:.-]?\s*(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?|inches?|in\.?|")/i)
-    || text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long)\b/i);
-  if (!match) return null;
-  const value = Number(match[1].replace(',', '.'));
-  const unit = match[2].toLowerCase();
-  return validLength(/^(?:in|inches|")/.test(unit) ? value * 2.54 : value);
-}
-
-function validEuSize(value: unknown): string | null {
-  if (value === null || value === undefined || value === '') return null;
-  const text = String(value).trim();
-  const range = text.match(/\b(\d{2})\s*[-–]\s*(\d{2})\b/);
-  if (range) {
-    const lower = Number(range[1]);
-    const upper = Number(range[2]);
-    return lower >= 44 && upper <= 64 && lower <= upper ? `${lower}-${upper}` : null;
-  }
-  const single = text.match(/\b(\d{2})\b/);
-  if (!single) return null;
-  const size = Number(single[1]);
-  return Number.isInteger(size) && size >= 44 && size <= 64 ? String(size) : null;
-}
-
-function validLength(value: unknown): number | null {
-  const length = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(length) && length >= 60 && length <= 200 ? Math.round(length * 10) / 10 : null;
 }
 
 function setIfText(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -771,8 +835,4 @@ function errorMessage(error: unknown): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-export async function scrapeQueueConsumer(messages: ScrapeQueueMessage[], env: Env): Promise<void> {
-  for (const message of messages) await processScrapeQueue(message, env);
 }

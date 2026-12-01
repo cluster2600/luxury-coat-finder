@@ -15,6 +15,7 @@ export const DEFAULT_FILTERS: SearchFilters = {
   preferredConditions: [],
   shipsToCountry: null,
   platforms: [],
+  strict: false,
   sortBy: 'relevance',
   sortOrder: 'desc',
   page: 1,
@@ -181,6 +182,7 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     (filters.preferredBrands?.length ?? 0) > 0 ||
     (filters.preferredConditions?.length ?? 0) > 0 ||
     filters.shipsToCountry !== null ||
+    filters.strict ||
     (filters.platforms?.length ?? 0) > 0;
 
   return {
@@ -266,62 +268,4 @@ export function usePlatforms() {
   }, []);
 
   return { platforms, isLoading, error };
-}
-
-export function useSavedProducts(userId: string) {
-  const [saved, setSaved] = useState<import('../types').SavedProduct[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!userId) return;
-    setIsLoading(true);
-    try {
-      const response = await api.getSavedProducts(userId);
-      if (response.error) throw new Error(response.error);
-      if (response.data) setSaved(response.data);
-    } catch (err) {
-      if (err instanceof Error) setError(err.message);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const save = useCallback(async (productId: string, notes?: string) => {
-    if (!userId) return;
-    try {
-      const response = await api.saveProduct(userId, productId, notes);
-      if (response.error) throw new Error(response.error);
-      if (response.data) {
-        setSaved(prev => [response.data!, ...prev]);
-      }
-      return true;
-    } catch (err) {
-      if (err instanceof Error) setError(err.message);
-      return false;
-    }
-  }, [userId]);
-
-  const unsave = useCallback(async (productId: string) => {
-    if (!userId) return;
-    try {
-      const response = await api.unsaveProduct(userId, productId);
-      if (response.error) throw new Error(response.error);
-      setSaved(prev => prev.filter(s => s.productId !== productId));
-      return true;
-    } catch (err) {
-      if (err instanceof Error) setError(err.message);
-      return false;
-    }
-  }, [userId]);
-
-  const isSaved = useCallback((productId: string) => {
-    return saved.some(s => s.productId === productId);
-  }, [saved]);
-
-  return { saved, isLoading, error, save, unsave, isSaved, refresh };
 }

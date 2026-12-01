@@ -1,16 +1,12 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, X, Search, Heart, User, Settings, LogOut, Bell, ChevronDown } from 'lucide-react';
-import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
+import { Menu, X, Search, Heart, Settings, Bell } from 'lucide-react';
 import { cn } from '../../utils/format';
-import { useState } from 'react';
 
 interface HeaderProps {
   onSearch: (query: string) => void;
   searchValue: string;
   onSearchChange: (value: string) => void;
   savedCount: number;
-  user?: { name: string; avatar?: string } | null;
   isMobileMenuOpen: boolean;
   onMobileMenuToggle: () => void;
 }
@@ -20,11 +16,9 @@ export const Header = ({
   searchValue,
   onSearchChange,
   savedCount,
-  user,
   isMobileMenuOpen,
   onMobileMenuToggle,
 }: HeaderProps) => {
-  const [showUserMenu, setShowUserMenu] = useState(false);
   const location = useLocation();
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -98,61 +92,23 @@ export const Header = ({
               )}
             </Link>
 
-            {/* User Menu */}
-            {user ? (
-              <div className="relative">
-                <button
-                  onClick={() => setShowUserMenu(!showUserMenu)}
-                  className="flex items-center gap-2 p-1.5 rounded-full hover:bg-luxury-100 transition-colors"
-                  aria-expanded={showUserMenu}
-                  aria-haspopup="true"
-                >
-                  {user.avatar ? (
-                    <img src={user.avatar} alt="" className="w-8 h-8 rounded-full" />
-                  ) : (
-                    <div className="w-8 h-8 rounded-full bg-luxury-200 flex items-center justify-center">
-                      <User className="w-5 h-5 text-luxury-600" />
-                    </div>
-                  )}
-                  <ChevronDown className="w-4 h-4 text-luxury-500" />
-                </button>
+            {/* Alerts */}
+            <Link
+              to="/alerts"
+              className="p-2 text-luxury-600 hover:text-luxury-900 hover:bg-luxury-100 rounded-full transition-colors"
+              aria-label="Alerts"
+            >
+              <Bell className="w-6 h-6" />
+            </Link>
 
-                {showUserMenu && (
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl border border-luxury-200 shadow-lg py-2 animate-slide-in-right">
-                    <div className="px-4 py-2 border-b border-luxury-200">
-                      <p className="font-medium text-luxury-900">{user.name}</p>
-                      <p className="text-sm text-luxury-500">Premium Member</p>
-                    </div>
-                    <Link to="/preferences" className="flex items-center gap-3 px-4 py-2 text-luxury-700 hover:bg-luxury-50">
-                      <Settings className="w-5 h-5" />
-                      Preferences
-                    </Link>
-                    <Link to="/saved" className="flex items-center gap-3 px-4 py-2 text-luxury-700 hover:bg-luxury-50">
-                      <Heart className="w-5 h-5" />
-                      Saved Coats
-                    </Link>
-                    <Link to="/alerts" className="flex items-center gap-3 px-4 py-2 text-luxury-700 hover:bg-luxury-50">
-                      <Bell className="w-5 h-5" />
-                      Price Alerts
-                    </Link>
-                    <hr className="my-2 border-luxury-200" />
-                    <button className="flex items-center gap-3 px-4 py-2 text-red-600 hover:bg-red-50 w-full text-left">
-                      <LogOut className="w-5 h-5" />
-                      Sign Out
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <Link 
-                to="/login" 
-                className="hidden sm:flex items-center gap-2 px-4 py-2 bg-luxury-900 text-luxury-50 rounded-full text-sm font-medium hover:bg-luxury-950 transition-colors"
-              >
-                <User className="w-5 h-5" />
-                Sign In
-              </Link>
-            )}
-
+            {/* Preferences */}
+            <Link
+              to="/preferences"
+              className="hidden sm:block p-2 text-luxury-600 hover:text-luxury-900 hover:bg-luxury-100 rounded-full transition-colors"
+              aria-label="Preferences"
+            >
+              <Settings className="w-6 h-6" />
+            </Link>
             {/* Mobile Menu Toggle */}
             <button
               className="lg:hidden p-2 text-luxury-600 hover:text-luxury-900 hover:bg-luxury-100 rounded-full transition-colors"
@@ -197,22 +153,12 @@ export const Header = ({
             </Link>
             <Link to="/alerts" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors flex items-center gap-3">
               <Bell className="w-5 h-5" />
-              Price Alerts
+              Alerts
             </Link>
-            {user ? (
-              <>
-                <Link to="/preferences" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors flex items-center gap-3">
-                  <Settings className="w-5 h-5" />
-                  Preferences
-                </Link>
-                <button className="w-full text-left px-4 py-3 text-red-600 hover:bg-red-50 rounded-lg transition-colors flex items-center gap-3">
-                  <LogOut className="w-5 h-5" />
-                  Sign Out
-                </button>
-              </>
-            ) : (
-              <Link to="/login" className="block px-4 py-3 text-center bg-luxury-900 text-luxury-50 rounded-lg font-medium hover:bg-luxury-950 transition-colors">Sign In</Link>
-            )}
+            <Link to="/preferences" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors flex items-center gap-3">
+              <Settings className="w-5 h-5" />
+              Preferences
+            </Link>
           </div>
         </div>
       </nav>

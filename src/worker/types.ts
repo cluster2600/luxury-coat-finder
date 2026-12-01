@@ -1,19 +1,20 @@
-import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher } from '@cloudflare/workers-types';
+import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit } from '@cloudflare/workers-types';
 
 export interface Env {
   // Database
   DB: D1Database;
-  
+
   // Storage
   IMAGES: R2Bucket;
-  
-  // Cache & Sessions
+
+  // Cache (FX rates)
   CACHE: KVNamespace;
-  RATE_LIMIT: KVNamespace;
-  SESSIONS: KVNamespace;
-  
+
+  // Workers rate-limiting binding (per-IP API limit)
+  API_RATE_LIMITER: RateLimit;
+
   // Queues
-  SCRAPE_QUEUE: Queue;
+  SCRAPE_QUEUE: Queue<ScrapeQueueMessage>;
   
   // Browser Rendering
   BROWSER: BrowserRun;
@@ -29,6 +30,56 @@ export interface Env {
   LOG_LEVEL: string;
   MAX_CONCURRENT_SCRAPERS: string;
   SCRAPE_TIMEOUT_MS: string;
+
+  // Secrets (wrangler secret put)
+  /** Bearer token for private endpoints (/api/me, /api/scrape). Unset = private endpoints disabled. */
+  ADMIN_TOKEN?: string;
+  /** Optional ntfy-compatible webhook for alerts (POST, text body). */
+  ALERT_WEBHOOK_URL?: string;
+}
+
+/** Raw user_preferences row (single owner, user_id = 'me'). */
+export interface UserPreferencesRow {
+  id: string;
+  user_id: string;
+  target_materials: string;
+  excluded_colors: string;
+  target_size_eu: string | null;
+  min_length_cm: number | null;
+  max_price_cents: number | null;
+  preferred_brands: string;
+  preferred_conditions: string;
+  notifications_enabled: number;
+}
+
+/** Parsed preferences, as used by the API and the alert matcher. */
+export interface Preferences {
+  targetMaterials: string[];
+  excludedColors: string[];
+  targetSizeEu: string;
+  minLengthCm: number;
+  /** CHF cents */
+  maxPriceCents: number | null;
+  preferredBrands: string[];
+  preferredConditions: string[];
+  notificationsEnabled: boolean;
+}
+
+/** Raw scrape_jobs row as D1 returns it. */
+export interface ScrapeJobRow {
+  id: string;
+  platform_id: string;
+  job_type: string;
+  status: string;
+  search_query: string | null;
+  search_params: string | null;
+  products_found: number;
+  products_new: number;
+  products_updated: number;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_ms: number | null;
 }
 
 // Platform configuration
@@ -144,6 +195,8 @@ export interface SearchFilters {
   preferredConditions?: string[];
   shipsToCountry?: string;
   platforms?: string[];
+  /** Hide listings whose size/length are unknown instead of ranking them lower. */
+  strict?: boolean;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   page?: number;
@@ -169,6 +222,13 @@ export interface ScrapeJobData {
 
 // Queue messages
 export interface ScrapeQueueMessage {
+  /**
+   * 'search' (default): scrape a search page, save cards, queue enrichment.
+   * 'detail': user-submitted product URL (has a scrape_jobs row).
+   * 'enrich': re-read one known product's detail page (no scrape_jobs row).
+   */
+  kind?: 'search' | 'detail' | 'enrich';
+  productId?: string;
   jobId: string;
   platformId: string;
   searchQuery: string;
