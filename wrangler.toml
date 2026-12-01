@@ -1,0 +1,69 @@
+name = "luxury-coat-finder"
+main = "src/worker/index.ts"
+compatibility_date = "2026-11-30"
+compatibility_flags = ["nodejs_compat"]
+
+# Static assets (frontend) - served by Worker
+[assets]
+directory = "dist/frontend"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# D1 Database for product storage
+[[d1_databases]]
+binding = "DB"
+database_name = "luxury-coat-finder"
+database_id = "74e3c086-6a12-4454-99f0-6000af99505a"
+
+# R2 Bucket for images
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "luxury-coat-images"
+
+# KV Namespaces
+[[kv_namespaces]]
+binding = "CACHE"
+id = "363de346e5ae4340b5bc2193839b5ee4"
+
+[[kv_namespaces]]
+binding = "RATE_LIMIT"
+id = "31b0576f161941038e9c580be969919a"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "7580bea1d8d84f42a9019b4575c79931"
+
+# Queues for async scraping (Wrangler v4 format)
+[[queues.producers]]
+binding = "SCRAPE_QUEUE"
+queue = "luxury-coat-scrape"
+
+[[queues.consumers]]
+queue = "luxury-coat-scrape"
+max_batch_size = 10
+max_batch_timeout = 30
+max_retries = 3
+dead_letter_queue = "luxury-coat-scrape-dlq"
+
+# Browser Rendering for scraping JS-heavy sites
+[browser]
+binding = "BROWSER"
+
+# Workers AI for parsing
+[ai]
+binding = "AI"
+
+# Cron triggers for scheduled scraping
+[triggers]
+crons = ["0 */6 * * *"]  # Every 6 hours
+
+# Environment variables
+[vars]
+ENVIRONMENT = "production"
+LOG_LEVEL = "info"
+MAX_CONCURRENT_SCRAPERS = "5"
+SCRAPE_TIMEOUT_MS = "120000"
+
+# Observability
+[observability]
+enabled = true

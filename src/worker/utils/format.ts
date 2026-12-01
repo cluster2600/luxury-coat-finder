@@ -1,0 +1,223 @@
+import type { ProductData } from '../types';
+
+/**
+ * D1 returns column names in snake_case (e.g. price_current_cents) while the
+ * rest of the codebase works with camelCase. Normalise a raw row before it is
+ * scored or serialised.
+ */
+function normaliseRow(product: ProductData): Record<string, any> {
+  const p = product as unknown as Record<string, any>;
+  const read = (camel: string, snake: string, fallback: unknown = undefined) => {
+    if (p[camel] !== undefined) return p[camel];
+    if (p[snake] !== undefined) return p[snake];
+    return fallback;
+  };
+
+  return {
+    id: p.id,
+    platformId: read('platformId', 'platform_id'),
+    externalId: read('externalId', 'external_id'),
+    url: p.url,
+    title: p.title,
+    brand: p.brand ?? null,
+    model: p.model ?? null,
+    description: p.description ?? null,
+
+    materialCashmerePct: read('materialCashmerePct', 'material_cashmere_pct', 0) ?? 0,
+    materialAlpacaPct: read('materialAlpacaPct', 'material_alpaca_pct', 0) ?? 0,
+    materialCamelHairPct: read('materialCamelHairPct', 'material_camel_hair_pct', 0) ?? 0,
+    materialVicunaPct: read('materialVicunaPct', 'material_vicuna_pct', 0) ?? 0,
+    materialWoolPct: read('materialWoolPct', 'material_wool_pct', 0) ?? 0,
+    materialSilkPct: read('materialSilkPct', 'material_silk_pct', 0) ?? 0,
+    materialOther: read('materialOther', 'material_other', null),
+
+    colorPrimary: read('colorPrimary', 'color_primary', null),
+    colorSecondary: read('colorSecondary', 'color_secondary', null),
+    colorHex: read('colorHex', 'color_hex', null),
+    isBlack: read('isBlack', 'is_black', 0) ?? 0,
+
+    sizeEu: read('sizeEu', 'size_eu', null),
+    sizeUs: read('sizeUs', 'size_us', null),
+    sizeUk: read('sizeUk', 'size_uk', null),
+    sizeIt: read('sizeIt', 'size_it', null),
+    sizeFr: read('sizeFr', 'size_fr', null),
+    sizeJp: read('sizeJp', 'size_jp', null),
+    sizeMeasuredChestCm: read('sizeMeasuredChestCm', 'size_measured_chest_cm', null),
+    sizeMeasuredWaistCm: read('sizeMeasuredWaistCm', 'size_measured_waist_cm', null),
+    sizeMeasuredLengthCm: read('sizeMeasuredLengthCm', 'size_measured_length_cm', null),
+    sizeMeasuredSleeveCm: read('sizeMeasuredSleeveCm', 'size_measured_sleeve_cm', null),
+    sizeFit: read('sizeFit', 'size_fit', null),
+
+    lengthCm: read('lengthCm', 'length_cm', null),
+    chestCm: read('chestCm', 'chest_cm', null),
+    shoulderCm: read('shoulderCm', 'shoulder_cm', null),
+    sleeveCm: read('sleeveCm', 'sleeve_cm', null),
+
+    priceOriginalCents: read('priceOriginalCents', 'price_original_cents', null),
+    priceCurrentCents: read('priceCurrentCents', 'price_current_cents', null),
+    priceCurrency: read('priceCurrency', 'price_currency', 'EUR'),
+    discountPct: read('discountPct', 'discount_pct', 0) ?? 0,
+
+    condition: p.condition ?? null,
+    conditionNotes: read('conditionNotes', 'condition_notes', null),
+
+    imageUrls: read('imageUrls', 'image_urls', null),
+    thumbnailUrl: read('thumbnailUrl', 'thumbnail_url', null),
+
+    sellerLocation: read('sellerLocation', 'seller_location', null),
+    shipsTo: read('shipsTo', 'ships_to', null),
+    shippingCostCents: read('shippingCostCents', 'shipping_cost_cents', null),
+    shipsFrom: read('shipsFrom', 'ships_from', null),
+
+    listedAt: read('listedAt', 'listed_at', null),
+    scrapedAt: read('scrapedAt', 'scraped_at', null),
+    lastSeenAt: read('lastSeenAt', 'last_seen_at', null),
+    isActive: read('isActive', 'is_active', 1),
+    isSold: read('isSold', 'is_sold', 0),
+
+    materialScore: p.materialScore ?? p.material_score ?? 0,
+    sizeScore: p.sizeScore ?? p.size_score ?? 0,
+    lengthScore: p.lengthScore ?? p.length_score ?? 0,
+    colorScore: p.colorScore ?? p.color_score ?? 0,
+    totalScore: p.totalScore ?? p.total_score ?? 0,
+  };
+}
+
+function parseJsonArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter(Boolean).map(String);
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function formatProductResponse(product: ProductData): Record<string, any> {
+  const p = normaliseRow(product);
+
+  const materialLabels: string[] = [];
+  if (p.materialVicunaPct > 0) materialLabels.push(`Vicuña ${p.materialVicunaPct}%`);
+  if (p.materialCashmerePct > 0) materialLabels.push(`Cashmere ${p.materialCashmerePct}%`);
+  if (p.materialAlpacaPct > 0) materialLabels.push(`Alpaca ${p.materialAlpacaPct}%`);
+  if (p.materialCamelHairPct > 0) materialLabels.push(`Camel Hair ${p.materialCamelHairPct}%`);
+  if (p.materialWoolPct > 0) materialLabels.push(`Wool ${p.materialWoolPct}%`);
+  if (p.materialSilkPct > 0) materialLabels.push(`Silk ${p.materialSilkPct}%`);
+  const otherMaterials = parseJsonArray(p.materialOther);
+  materialLabels.push(...otherMaterials);
+
+  const imageUrls = parseJsonArray(p.imageUrls);
+  const shipsTo = parseJsonArray(p.shipsTo);
+
+  const discount = p.priceOriginalCents && p.priceCurrentCents
+    ? Math.round(((p.priceOriginalCents - p.priceCurrentCents) / p.priceOriginalCents) * 100)
+    : 0;
+
+  return {
+    id: p.id,
+    platformId: p.platformId,
+    externalId: p.externalId,
+    url: p.url,
+    title: p.title,
+    brand: p.brand,
+    model: p.model,
+    description: p.description,
+
+    materialCashmerePct: p.materialCashmerePct,
+    materialAlpacaPct: p.materialAlpacaPct,
+    materialCamelHairPct: p.materialCamelHairPct,
+    materialVicunaPct: p.materialVicunaPct,
+    materialWoolPct: p.materialWoolPct,
+    materialSilkPct: p.materialSilkPct,
+    materialOther: otherMaterials,
+
+    colorPrimary: p.colorPrimary,
+    colorSecondary: p.colorSecondary,
+    colorHex: p.colorHex,
+    isBlack: Boolean(p.isBlack),
+
+    sizeEu: p.sizeEu,
+    sizeUs: p.sizeUs,
+    sizeUk: p.sizeUk,
+    sizeIt: p.sizeIt,
+    sizeFr: p.sizeFr,
+    sizeJp: p.sizeJp,
+    sizeMeasuredChestCm: p.sizeMeasuredChestCm,
+    sizeMeasuredWaistCm: p.sizeMeasuredWaistCm,
+    sizeMeasuredLengthCm: p.sizeMeasuredLengthCm,
+    sizeMeasuredSleeveCm: p.sizeMeasuredSleeveCm,
+    sizeFit: p.sizeFit,
+
+    lengthCm: p.lengthCm,
+    chestCm: p.chestCm,
+    shoulderCm: p.shoulderCm,
+    sleeveCm: p.sleeveCm,
+
+    priceOriginalCents: p.priceOriginalCents,
+    priceCurrentCents: p.priceCurrentCents,
+    priceCurrency: p.priceCurrency,
+    discountPct: discount,
+
+    condition: p.condition,
+    conditionNotes: p.conditionNotes,
+
+    imageUrls,
+    thumbnailUrl: p.thumbnailUrl,
+
+    sellerLocation: p.sellerLocation,
+    shipsTo,
+    shippingCostCents: p.shippingCostCents,
+    shipsFrom: p.shipsFrom,
+
+    listedAt: p.listedAt,
+    scrapedAt: p.scrapedAt,
+    lastSeenAt: p.lastSeenAt,
+    isActive: Boolean(p.isActive),
+    isSold: Boolean(p.isSold),
+
+    materialScore: p.materialScore,
+    sizeScore: p.sizeScore,
+    lengthScore: p.lengthScore,
+    colorScore: p.colorScore,
+    totalScore: p.totalScore,
+
+    // Computed
+    formattedPrice: formatPrice(p.priceCurrentCents, p.priceCurrency),
+    formattedOriginalPrice: p.priceOriginalCents ? formatPrice(p.priceOriginalCents, p.priceCurrency) : null,
+    discountLabel: discount > 0 ? `-${discount}%` : '',
+    materialLabels,
+    matchesCriteria: p.totalScore > 0.5,
+  };
+}
+
+export function formatPrice(cents: number | null, currency: string = 'EUR'): string {
+  if (cents === null || cents === undefined) return 'Price on request';
+
+  const formatter = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+
+  return formatter.format(cents / 100);
+}
+
+export function generateProductId(platformId: string, externalId: string): string {
+  return `${platformId}:${externalId}`;
+}
+
+export function slugify(str: string): string {
+  return str
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function truncate(str: string, length: number): string {
+  if (str.length <= length) return str;
+  return str.slice(0, length).trim() + '...';
+}

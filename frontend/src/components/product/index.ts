@@ -1,0 +1,1 @@
+export { ProductCard, ProductGrid } from './ProductCard';

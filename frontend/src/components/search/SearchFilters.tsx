@@ -1,0 +1,416 @@
+import { useState } from 'react';
+import {
+  X,
+  SlidersHorizontal,
+  Tag,
+  Ruler,
+  Palette,
+  Package,
+  Truck,
+  DollarSign,
+  Sparkles,
+} from 'lucide-react';
+import { Button } from '../ui/Button';
+import { cn } from '../../utils/format';
+import type { MaterialType, SearchFilters as SearchFiltersType } from '../../types';
+
+interface SearchFiltersProps {
+  filters: SearchFiltersType;
+  onFiltersChange: (filters: Partial<SearchFiltersType>) => void;
+  isOpen: boolean;
+  onToggle: () => void;
+  hasActiveFilters: boolean;
+  resultsCount: number;
+}
+
+const MATERIALS: { value: MaterialType; label: string; icon: string }[] = [
+  { value: 'vicuna', label: 'Vicuña', icon: '🦙' },
+  { value: 'cashmere', label: 'Cashmere', icon: '🐐' },
+  { value: 'alpaca', label: 'Alpaca', icon: '🦙' },
+  { value: 'camel_hair', label: 'Camel hair', icon: '🐫' },
+  { value: 'wool', label: 'Wool', icon: '🐑' },
+  { value: 'silk', label: 'Silk', icon: '🧵' },
+];
+
+const SIZES = ['48', '50', '52', '54', '56', '58', '60'];
+const LENGTHS = [100, 110, 120, 130, 140, 150];
+const COLORS = ['black', 'navy', 'dark brown', 'charcoal', 'dark grey'];
+
+const PRICE_RANGES = [
+  { value: '', label: 'Any price' },
+  { value: '50000', label: 'Under €500' },
+  { value: '100000', label: 'Under €1,000' },
+  { value: '200000', label: 'Under €2,000' },
+  { value: '500000', label: 'Under €5,000' },
+  { value: '1000000', label: 'Under €10,000' },
+];
+
+const PLATFORMS = [
+  { id: 'vestiaire', name: 'Vestiaire Collective' },
+  { id: 'therealreal', name: 'The RealReal' },
+  { id: 'grailed', name: 'Grailed' },
+  { id: 'farfetch_preowned', name: 'Farfetch Pre-Owned' },
+  { id: 'netaporter_preowned', name: 'Net-a-Porter Pre-Owned' },
+  { id: 'ssense_preowned', name: 'SSENSE Pre-Owned' },
+  { id: 'mytheresa_preowned', name: 'MyTheresa Pre-Owned' },
+  { id: 'matches_preowned', name: 'MatchesFashion Pre-Owned' },
+  { id: 'rebag', name: 'Rebag' },
+  { id: 'fashionphile', name: 'Fashionphile' },
+  { id: 'videdressing', name: 'Videdressing' },
+  { id: 'luxurygaragesale', name: 'Luxury Garage Sale' },
+  { id: 'ebay', name: 'eBay Luxury' },
+  { id: 'vinted', name: 'Vinted' },
+  { id: 'yoox', name: 'YOOX' },
+  { id: 'theoutnet', name: 'The Outnet' },
+];
+
+const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
+
+type TabKey = 'materials' | 'size' | 'color' | 'price' | 'condition' | 'platforms';
+
+const TABS: { key: TabKey; label: string; icon: typeof Sparkles }[] = [
+  { key: 'materials', label: 'Materials', icon: Sparkles },
+  { key: 'size', label: 'Size', icon: Ruler },
+  { key: 'color', label: 'Color', icon: Palette },
+  { key: 'price', label: 'Price', icon: DollarSign },
+  { key: 'condition', label: 'Condition', icon: Package },
+  { key: 'platforms', label: 'Platforms', icon: Truck },
+];
+
+function toggleValue<T>(list: T[], value: T): T[] {
+  return list.includes(value) ? list.filter(item => item !== value) : [...list, value];
+}
+
+export const SearchFilters = ({
+  filters,
+  onFiltersChange,
+  isOpen,
+  onToggle,
+  hasActiveFilters,
+  resultsCount,
+}: SearchFiltersProps) => {
+  const [activeTab, setActiveTab] = useState<TabKey>('materials');
+
+  const materials = filters.materials ?? [];
+  const excludedColors = filters.excludedColors ?? [];
+  const conditions = filters.preferredConditions ?? [];
+  const platforms = filters.platforms ?? [];
+
+  const clearAll = () => {
+    onFiltersChange({
+      materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna'],
+      excludedColors: ['black'],
+      targetSizeEu: '52',
+      minLengthCm: 120,
+      maxPriceCents: null,
+      preferredBrands: [],
+      preferredConditions: [],
+      shipsToCountry: null,
+      platforms: [],
+      sortBy: 'relevance',
+      sortOrder: 'desc',
+      page: 1,
+    });
+  };
+
+  const countFor = (key: TabKey) => {
+    switch (key) {
+      case 'materials':
+        return materials.length;
+      case 'size':
+        return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0);
+      case 'color':
+        return excludedColors.length;
+      case 'price':
+        return filters.maxPriceCents ? 1 : 0;
+      case 'condition':
+        return conditions.length;
+      case 'platforms':
+        return platforms.length;
+    }
+  };
+
+  const content = (
+    <>
+      <div className="border-b border-luxury-200">
+        <div className="flex flex-wrap gap-1 p-3">
+          {TABS.map(tab => {
+            const Icon = tab.icon;
+            const count = countFor(tab.key);
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors',
+                  activeTab === tab.key
+                    ? 'bg-luxury-900 text-white'
+                    : 'text-luxury-600 hover:bg-luxury-100'
+                )}
+                aria-pressed={activeTab === tab.key}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+                {count > 0 && activeTab !== tab.key && (
+                  <span className="rounded-full bg-luxury-200 px-1.5 text-[10px] text-luxury-700">{count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        {activeTab === 'materials' && (
+          <Section title="Materials" description="Select the luxury fibers you want.">
+            <div className="grid grid-cols-2 gap-2">
+              {MATERIALS.map(material => {
+                const checked = materials.includes(material.value);
+                return (
+                  <button
+                    key={material.value}
+                    type="button"
+                    onClick={() => onFiltersChange({ materials: toggleValue(materials, material.value), page: 1 })}
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors',
+                      checked
+                        ? 'border-luxury-800 bg-luxury-50 text-luxury-950'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={checked}
+                  >
+                    <span className="text-lg leading-none">{material.icon}</span>
+                    <span className="font-medium">{material.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+
+        {activeTab === 'size' && (
+          <Section title="Size & fit" description="Your target fit.">
+            <div>
+              <p className="mb-2 text-sm font-medium text-luxury-700">EU size</p>
+              <div className="flex flex-wrap gap-2">
+                {SIZES.map(size => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => onFiltersChange({ targetSizeEu: size, page: 1 })}
+                    className={cn(
+                      'h-9 w-11 rounded-lg border text-sm font-medium transition-colors',
+                      filters.targetSizeEu === size
+                        ? 'border-luxury-800 bg-luxury-900 text-white'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={filters.targetSizeEu === size}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-2 text-sm font-medium text-luxury-700">Minimum length</p>
+              <div className="flex flex-wrap gap-2">
+                {LENGTHS.map(length => (
+                  <button
+                    key={length}
+                    type="button"
+                    onClick={() => onFiltersChange({ minLengthCm: length, page: 1 })}
+                    className={cn(
+                      'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                      filters.minLengthCm === length
+                        ? 'border-luxury-800 bg-luxury-900 text-white'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={filters.minLengthCm === length}
+                  >
+                    {length}cm+
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Section>
+        )}
+
+        {activeTab === 'color' && (
+          <Section title="Excluded colors" description="Black is excluded by default.">
+            <div className="flex flex-wrap gap-2">
+              {COLORS.map(color => {
+                const excluded = excludedColors.includes(color);
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => onFiltersChange({ excludedColors: toggleValue(excludedColors, color), page: 1 })}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm capitalize transition-colors',
+                      excluded
+                        ? 'border-red-300 bg-red-50 text-red-700'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={excluded}
+                  >
+                    {excluded && <X className="h-3 w-3" />}
+                    {color}
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+
+        {activeTab === 'price' && (
+          <Section title="Price range" description="Set your maximum budget.">
+            <select
+              value={filters.maxPriceCents ? String(filters.maxPriceCents) : ''}
+              onChange={e => onFiltersChange({
+                maxPriceCents: e.target.value ? Number(e.target.value) : null,
+                page: 1,
+              })}
+              className="w-full rounded-lg border border-luxury-300 bg-white px-3 py-2.5 text-sm text-luxury-800 focus:outline-none focus:ring-2 focus:ring-luxury-400"
+            >
+              {PRICE_RANGES.map(range => (
+                <option key={range.value || 'any'} value={range.value}>{range.label}</option>
+              ))}
+            </select>
+          </Section>
+        )}
+
+        {activeTab === 'condition' && (
+          <Section title="Condition" description="Acceptable condition.">
+            <div className="flex flex-wrap gap-2">
+              {CONDITIONS.map(condition => {
+                const selected = conditions.includes(condition);
+                return (
+                  <button
+                    key={condition}
+                    type="button"
+                    onClick={() => onFiltersChange({ preferredConditions: toggleValue(conditions, condition), page: 1 })}
+                    className={cn(
+                      'rounded-full border px-3 py-1.5 text-sm transition-colors',
+                      selected
+                        ? 'border-luxury-800 bg-luxury-50 text-luxury-950'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={selected}
+                  >
+                    {condition}
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+
+        {activeTab === 'platforms' && (
+          <Section title="Platforms" description="Leave empty to search them all.">
+            <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+              {PLATFORMS.map(platform => {
+                const checked = platforms.includes(platform.id);
+                return (
+                  <label
+                    key={platform.id}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors',
+                      checked
+                        ? 'border-luxury-800 bg-luxury-50'
+                        : 'border-transparent hover:bg-luxury-50'
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => onFiltersChange({ platforms: toggleValue(platforms, platform.id), page: 1 })}
+                      className="h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
+                    />
+                    <span className="text-luxury-800">{platform.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-3 border-t border-luxury-200 p-4">
+        <span className="text-sm text-luxury-500">
+          {resultsCount} coat{resultsCount === 1 ? '' : 's'}
+        </span>
+        {hasActiveFilters && (
+          <Button variant="ghost" size="sm" onClick={clearAll}>
+            <Tag className="mr-1 h-4 w-4" />
+            Clear all
+          </Button>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop sidebar */}
+      <aside className="hidden w-80 shrink-0 lg:block" aria-label="Search filters">
+        <div className="sticky top-36 flex max-h-[calc(100vh-10rem)] flex-col overflow-hidden rounded-2xl border border-luxury-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-luxury-200 px-4 py-3">
+            <h2 className="flex items-center gap-2 font-serif text-lg text-luxury-950">
+              <SlidersHorizontal className="h-4 w-4 text-luxury-500" />
+              Filters
+            </h2>
+            <span className="text-xs uppercase tracking-widest text-luxury-400">Refine</span>
+          </div>
+          {content}
+        </div>
+      </aside>
+
+      {/* Mobile drawer */}
+      {isOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Search filters">
+          <div className="absolute inset-0 bg-black/50" onClick={onToggle} />
+          <div className="absolute inset-y-0 right-0 flex w-full max-w-sm flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-luxury-200 px-4 py-4">
+              <h2 className="font-serif text-lg text-luxury-950">Filters</h2>
+              <button
+                type="button"
+                onClick={onToggle}
+                className="rounded-lg p-2 text-luxury-500 hover:bg-luxury-100"
+                aria-label="Close filters"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {content}
+            <div className="border-t border-luxury-200 p-4">
+              <Button fullWidth onClick={onToggle}>Apply filters</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+function Section({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold text-luxury-900">{title}</h3>
+        {description && <p className="mt-0.5 text-xs text-luxury-500">{description}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export default SearchFilters;

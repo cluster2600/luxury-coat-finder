@@ -1,0 +1,108 @@
+import { Hono } from 'hono';
+import type { Env } from '../types';
+
+export const statsRoute = new Hono<{ Bindings: Env }>();
+
+statsRoute.get('/', async (c) => {
+  try {
+    const [
+      totalProducts,
+      totalPlatforms,
+      lastScrape,
+      materialsBreakdown,
+      topBrands,
+      priceStats,
+      recentActivity,
+    ] = await Promise.all([
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM products WHERE is_active = 1 AND is_sold = 0').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM platforms WHERE is_active = 1').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT MAX(completed_at) as last_scrape FROM scrape_jobs WHERE status = \'completed\'').first<{ last_scrape: string }>(),
+      c.env.DB.prepare(`
+        SELECT 
+          SUM(CASE WHEN material_cashmere_pct > 0 THEN 1 ELSE 0 END) as cashmere,
+          SUM(CASE WHEN material_alpaca_pct > 0 THEN 1 ELSE 0 END) as alpaca,
+          SUM(CASE WHEN material_camel_hair_pct > 0 THEN 1 ELSE 0 END) as camel_hair,
+          SUM(CASE WHEN material_vicuna_pct > 0 THEN 1 ELSE 0 END) as vicuna,
+          SUM(CASE WHEN material_wool_pct > 0 THEN 1 ELSE 0 END) as wool,
+          SUM(CASE WHEN material_silk_pct > 0 THEN 1 ELSE 0 END) as silk
+        FROM products WHERE is_active = 1 AND is_sold = 0
+      `).first<Record<string, number>>(),
+      c.env.DB.prepare(`
+        SELECT brand, COUNT(*) as count 
+        FROM products 
+        WHERE is_active = 1 AND is_sold = 0 AND brand IS NOT NULL
+        GROUP BY brand 
+        ORDER BY count DESC 
+        LIMIT 10
+      `).all<{ brand: string; count: number }>(),
+      c.env.DB.prepare(`
+        SELECT 
+          MIN(price_current_cents) as min_price,
+          MAX(price_current_cents) as max_price,
+          AVG(price_current_cents) as avg_price
+        FROM products 
+        WHERE is_active = 1 AND is_sold = 0 AND price_current_cents IS NOT NULL
+      `).first<Record<string, number>>(),
+      c.env.DB.prepare(`
+        SELECT 
+          DATE(scraped_at) as date,
+          COUNT(*) as products_scraped
+        FROM products 
+        WHERE is_active = 1 
+        GROUP BY DATE(scraped_at) 
+        ORDER BY date DESC 
+        LIMIT 30
+      `).all<{ date: string; products_scraped: number }>(),
+    ]);
+
+    return c.json({
+      data: {
+        overview: {
+          totalProducts: totalProducts?.count || 0,
+          totalPlatforms: totalPlatforms?.count || 0,
+          lastScrape: lastScrape?.last_scrape || null,
+        },
+        materialsBreakdown: materialsBreakdown || {},
+        topBrands: topBrands.results,
+        priceStats: priceStats || {},
+        recentActivity: recentActivity.results,
+      },
+      error: null,
+    });
+  } catch (error) {
+    console.error('Stats error:', error);
+    return c.json({
+      data: null,
+      error: error instanceof Error ? error.message : 'Failed to fetch stats',
+    }, 500);
+  }
+});
+
+// Real-time stats for dashboard
+statsRoute.get('/realtime', async (c) => {
+  try {
+    const [activeJobs, pendingJobs, productsToday, errorsToday] = await Promise.all([
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'running\'').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'pending\'').first<{ count: number }>(),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM products WHERE DATE(scraped_at) = DATE(\'now\')').first<{ count: number }>(),
+      c.env.DB.DB.prepare('SELECT COUNT(*) as count FROM scrape_jobs WHERE status = \'failed\' AND DATE(completed_at) = DATE(\'now\')').first<{ count: number }>(),
+    ]);
+
+    return c.json({
+      data: {
+        activeJobs: activeJobs?.count || 0,
+        pendingJobs: pendingJobs?.count || 0,
+        productsToday: productsToday?.count || 0,
+        errorsToday: errorsToday?.count || 0,
+        timestamp: new Date().toISOString(),
+      },
+      error: null,
+    });
+  } catch (error) {
+    console.error('Realtime stats error:', error);
+    return c.json({
+      data: null,
+      error: error instanceof Error ? error.message : 'Failed to fetch realtime stats',
+    }, 500);
+  }
+});

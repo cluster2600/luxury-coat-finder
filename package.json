@@ -1,0 +1,44 @@
+{
+  "name": "luxury-coat-finder",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler pages dev --compatibility-date=2024-01-01 --compatibility-flags=nodejs_compat .wrangler/pages",
+    "build": "npm run build:worker && npm run build:frontend",
+    "build:worker": "wrangler deploy --dry-run --outdir=dist/worker",
+    "build:frontend": "vite build",
+    "deploy": "npm run build && wrangler pages deploy dist/frontend",
+    "db:init": "wrangler d1 execute luxury-coat-finder --local --file=schema.sql",
+    "db:prod": "wrangler d1 execute luxury-coat-finder --file=schema.sql",
+    "scrape": "wrangler pages dev --compatibility-date=2024-01-01 --compatibility-flags=nodejs_compat .wrangler/pages"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "^0.2.0",
+    "cheerio": "^1.0.0",
+    "date-fns": "^3.6.0",
+    "hono": "^4.5.0",
+    "lucide-react": "^0.400.0",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "react-router-dom": "^6.25.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/node": "^20.14.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "autoprefixer": "^10.4.0",
+    "postcss": "^8.4.0",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.5.0",
+    "vite": "^5.3.0",
+    "wrangler": "^4.169.1"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20261127.1": true
+  }
+}

@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: Inter, system-ui, sans-serif;
+    background-color: #faf9f7;
+    color: #281f1a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 500;
+    line-height: 1.15;
+  }
+
+  ::selection {
+    background-color: #a08d6d;
+    color: #faf9f7;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #f3f0ec;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #b8a88f;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #a08d6d;
+  }
+}
+
+@layer components {
+  .gradient-gold {
+    background-image: linear-gradient(135deg, #b98424 0%, #e3b25c 40%, #8a5a12 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .gradient-luxury {
+    background-image: linear-gradient(135deg, #8a7658 0%, #4d3f34 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .glass {
+    background: rgba(250, 249, 247, 0.8);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(184, 168, 143, 0.2);
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .hairline {
+    border-top: 1px solid rgba(184, 168, 143, 0.28);
+  }
+}
+
+@layer utilities {
+  .text-shadow-luxury {
+    text-shadow: 0 24px 60px rgba(40, 31, 26, 0.14);
+  }
+
+  .noise-overlay {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  }
+}

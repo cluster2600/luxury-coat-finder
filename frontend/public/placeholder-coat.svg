@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" fill="none">
+  <rect width="400" height="500" fill="#f3f0ec"/>
+  <path d="M120 100h160v300H120z" fill="#e6e0d8" stroke="#d4c9b8" stroke-width="2"/>
+  <path d="M140 130h40v30h-40z" fill="#d4c9b8"/>
+  <path d="M220 130h40v30h-40z" fill="#d4c9b8"/>
+  <path d="M140 180h120v20h-120z" fill="#d4c9b8" opacity="0.5"/>
+  <text x="200" y="400" text-anchor="middle" font-family="system-ui" font-size="16" fill="#a08d6d">No image available</text>
+</svg>
