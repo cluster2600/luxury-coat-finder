@@ -44,6 +44,13 @@ class_name = "PlatformGovernor"
 tag = "v1-governor"
 new_sqlite_classes = ["PlatformGovernor"]
 
+# Marqo FashionSigLIP (experiment: coat length / garment from photos). Runs in a
+# Cloudflare Container owned by its own Worker (containers/fashion-model), which
+# Workers Builds builds on Cloudflare; this app only calls it.
+[[services]]
+binding = "FASHION_MODEL"
+service = "lcf-fashion-model"
+
 # Listing embeddings for meaning-based search, similar coats and duplicates
 [[vectorize]]
 binding = "VECTORIZE"

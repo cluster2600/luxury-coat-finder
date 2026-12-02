@@ -6,6 +6,7 @@ import { productIdFromUrl } from '../services/scraper';
 import { runMaintenance } from '../services/maintenance';
 import { requireOwner } from '../utils/auth';
 import { cutFromVisual, visualCheck } from '../services/visual-check';
+import { fashionModelCheck, zeroShotCheck } from '../services/zero-shot';
 import { platformStatus, unblockPlatform } from '../utils/governor-client';
 
 export const scrapeRoute = new Hono<{ Bindings: Env }>();
@@ -175,6 +176,36 @@ scrapeRoute.post('/platforms/:id/unblock', async (c) => {
   if (!(await activePlatform(c.env, platformId))) return c.json({ data: null, error: 'Platform not found or inactive' }, 404);
   await unblockPlatform(c.env, platformId);
   return c.json({ data: await platformStatus(c.env, platformId), error: null });
+});
+
+// Experiment B: the same question answered by Marqo FashionSigLIP in a Container (nothing is saved).
+scrapeRoute.post('/fashion-check/:id', async (c) => {
+  const row = await c.env.DB.prepare('SELECT id, title, length_cm, stored_photos, image_urls, thumbnail_url FROM products WHERE id = ?')
+    .bind(c.req.param('id'))
+    .first<{ id: string; title: string; length_cm: number | null; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null }>();
+  if (!row) return c.json({ data: null, error: 'Product not found' }, 404);
+  const started = Date.now();
+  try {
+    const result = await fashionModelCheck(c.env, row);
+    return c.json({ data: { id: row.id, title: row.title, measuredLengthCm: row.length_cm, result, ms: Date.now() - started }, error: null });
+  } catch (error) {
+    return c.json({ data: null, error: error instanceof Error ? error.message : String(error) }, 500);
+  }
+});
+
+// Experiment: zero-shot length/garment class from the photo with multimodal embeddings (nothing is saved).
+scrapeRoute.post('/zero-shot/:id', async (c) => {
+  const row = await c.env.DB.prepare('SELECT id, title, length_cm, stored_photos, image_urls, thumbnail_url FROM products WHERE id = ?')
+    .bind(c.req.param('id'))
+    .first<{ id: string; title: string; length_cm: number | null; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null }>();
+  if (!row) return c.json({ data: null, error: 'Product not found' }, 404);
+  const started = Date.now();
+  try {
+    const result = await zeroShotCheck(c.env, row);
+    return c.json({ data: { id: row.id, title: row.title, measuredLengthCm: row.length_cm, result, ms: Date.now() - started }, error: null });
+  } catch (error) {
+    return c.json({ data: null, error: error instanceof Error ? error.message : String(error) }, 500);
+  }
 });
 
 // Dry-run the photo check on one listing (nothing is saved).

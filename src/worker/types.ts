@@ -21,6 +21,9 @@ export interface Env {
   // Listing embeddings (Vectorize index lcf-listings, bge-m3, 1024 dims)
   VECTORIZE: VectorizeIndex;
 
+  // Marqo FashionSigLIP container (experiment): service binding to the lcf-fashion-model Worker
+  FASHION_MODEL: Fetcher;
+
   // Durable scraping runs (Workflows)
   SCRAPE_RUN: Workflow<import('./workflows/scrape-run').ScrapeRunParams>;
 
@@ -260,7 +263,7 @@ export interface ScrapeQueueMessage {
    * 'detail': user-submitted product URL (has a scrape_jobs row).
    * 'enrich': re-read one known product's detail page (no scrape_jobs row).
    */
-  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed';
+  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed' | 'length';
   /** For 'embed': a batch of listings to (re)index. */
   productIds?: string[];
   productId?: string;

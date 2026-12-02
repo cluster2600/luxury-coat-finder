@@ -108,7 +108,9 @@ export async function servePhoto(request: Request, env: Pick<Env, 'PHOTOS' | 'IM
   const cache = (caches as any).default as Cache;
   const cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
   const cached = await cache.match(cacheKey);
-  if (cached) return cached;
+  // A cached response has immutable headers; copy it so middleware (secureHeaders)
+  // can add its own. Returning it as-is made every repeat view of a photo a 500.
+  if (cached) return new Response(cached.body, cached);
 
   const object = await env.PHOTOS.get(photoKey(productId, index));
   if (!object) return new Response('Not found', { status: 404 });

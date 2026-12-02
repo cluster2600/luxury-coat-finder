@@ -22,6 +22,7 @@ import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
+import { applyPhotoLength } from './zero-shot';
 import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
 import { indexListings } from './semantic';
@@ -112,6 +113,10 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
   }
   if (message.kind === 'visual' && message.productId) {
     await applyVisualCheck(env, message.productId);
+    return;
+  }
+  if (message.kind === 'length' && message.productId) {
+    await applyPhotoLength(env, message.productId);
     return;
   }
 
@@ -446,10 +451,14 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
     // Card text: "<photos> <town>, <zip>, <when> <title> <description…> 150.-"
     title = cleanText(extractTag(html, 'h2')) || cleanText(extractImageAlt(html));
     const text = (card.text || cleanText(html)).replace(/\s+/g, ' ').trim();
-    priceText = text.match(/(\d[\d'’ ]*)\.[-–]\s*$/)?.[1] ? `CHF ${text.match(/(\d[\d'’ ]*)\.[-–]\s*$/)![1]}` : '';
+    // Price = the last number before ".-". Only the Swiss apostrophe groups digits:
+    // allowing spaces glued description numbers to it ("… Gr. 52 NP 1600 340.-").
+    const tuttiPrice = /(?:^|[^\d'’])(\d{1,3}(?:['’]\d{3})+|\d+)\.[-–]\s*$/;
+    const priceDigits = text.match(tuttiPrice)?.[1];
+    priceText = priceDigits ? `CHF ${priceDigits}` : '';
     sellerLocation = text.match(/^\d*\s*([^,]+),\s*\d{4}/)?.[1]?.trim() ?? '';
     const afterTitle = title && text.includes(title) ? text.slice(text.indexOf(title) + title.length) : '';
-    description = afterTitle.replace(/(\d[\d'’ ]*)\.[-–]\s*$/, '').trim() || null;
+    description = afterTitle.replace(/(\d{1,3}(?:['’]\d{3})+|\d+)\.[-–]\s*$/, '').trim() || null;
     sizeField = parseExplicitEuSize(`${title} ${description ?? ''}`) ?? '';
   } else {
     title = cleanText(

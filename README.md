@@ -52,7 +52,7 @@ flowchart LR
 |---|---|
 | Workers + Static Assets | API, SPA, `/img`, `/auth`, `/mcp` in one Worker |
 | D1 | Listings, price history, jobs, preferences, alerts (Time Travel: restore to any minute in the last 30 days) |
-| Queues | Fan-out of page reads (`enrich`), photo checks (`visual`), photo copies (`photos`), indexing (`embed`) |
+| Queues | Fan-out of page reads (`enrich`), photo checks (`visual`), photo length (`length`), photo copies (`photos`), indexing (`embed`) |
 | Workflows | `lcf-scrape-run`: each scheduled run as durable steps (platform × query, then maintenance). `POST /api/scrape/run`, `GET /api/scrape/runs/:id` |
 | Durable Objects | `PlatformGovernor`, one per platform: evenly spaced visits across all consumers; after a block, a pause that doubles per repeat (2 h → 24 h) and recovers after 10 good visits. `POST /api/scrape/platforms/:id/unblock` |
 | Browser Run | Search pages and listing pages (`kitesurf` backend quick actions) |
@@ -60,6 +60,7 @@ flowchart LR
 | AI Gateway | `luxury-coat-finder`: logs, cost and latency per model, 7-day cache, 120 calls/min cap; calls tagged with kind and product |
 | Vectorize | `lcf-listings`: meaning-based search, similar coats, cross-platform duplicates |
 | R2 + Images | Candidate photos stored once, served resized as WebP (`/img/<id>/<n>?w=`) |
+| Containers | `lcf-fashion-model` Worker (`containers/fashion-model`): Marqo FashionSigLIP reads coat length from the main photo; a clear "short" (margin ≥ 0.25) hides the listing. Built on Cloudflare by Workers Builds; reached through the `FASHION_MODEL` service binding |
 | Analytics Engine | `lcf_events`: search pages, page reads, blocks, removals, photo checks, price changes, alerts |
 | Secrets Store | Owner token (`lcf_admin_token`), optional alert webhook |
 | Access | Sign-in for the owner pages |
@@ -234,6 +235,7 @@ Owner (bearer token):
 | GET | `/api/scrape/runs/:id` | Run status and per-step results |
 | POST | `/api/scrape/platforms/:id/unblock` | Lift a platform's pause after a block |
 | POST | `/api/scrape/visual-check/:id` | Dry-run the photo check on one listing |
+| POST | `/api/scrape/fashion-check/:id` | Dry-run the fashion model (length, garment) on one listing |
 | POST | `/mcp` | MCP server (see [MCP](#mcp)) |
 
 Public extras: `GET /api/stats/health` (per-platform governor state, coverage, last search) and `GET /img/:id/:n?w=` (stored photo, WebP).

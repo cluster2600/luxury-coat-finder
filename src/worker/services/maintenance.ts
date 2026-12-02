@@ -20,6 +20,7 @@ export interface MaintenanceSummary {
   queuedVisual: number;
   queuedPhotos: number;
   queuedEmbeds: number;
+  queuedLength: number;
 }
 
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -32,10 +33,10 @@ const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
  */
 export async function runMaintenance(
   env: Env,
-  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number } = {},
+  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0 };
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150 } = options;
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -149,6 +150,25 @@ export async function runMaintenance(
     })));
   }
   summary.queuedVisual = visual.results.length;
+
+  // 5c'. Length from the main photo (fashion model) for candidates with no measured
+  // length. Photos already in R2 first (no source fetch). One container on half a
+  // vCPU at ~2 s per photo: space the messages out.
+  const lengthChecks = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE photo_length_checked_at IS NULL AND length_cm IS NULL AND is_active = 1 AND is_sold = 0
+      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      AND is_black = 0 AND (stored_photos IS NOT NULL OR image_urls IS NOT NULL OR thumbnail_url IS NOT NULL)
+    ORDER BY stored_photos IS NOT NULL DESC, last_seen_at DESC
+    LIMIT ?
+  `).bind(lengthLimit).all<{ id: string }>();
+  for (let i = 0; i < lengthChecks.results.length; i += 100) {
+    await env.SCRAPE_QUEUE.sendBatch(lengthChecks.results.slice(i, i + 100).map((row, index) => ({
+      delaySeconds: Math.min((i + index) * 5, 43_200),
+      body: { kind: 'length' as const, productId: row.id, jobId: `length_${row.id}`, platformId: row.id.split(':')[0], searchQuery: '' },
+    })));
+  }
+  summary.queuedLength = lengthChecks.results.length;
 
   // 5d. Store photos in R2 for current candidates that don't have them yet
   const photos = await env.DB.prepare(`
