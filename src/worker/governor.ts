@@ -40,10 +40,13 @@ interface State {
 
 /** Minimum gap between two visits to a platform. */
 export const PLATFORM_SPACING_MS: Record<string, number> = {
-  vinted: 60_000,
+  // Vinted blocks after a few reads a minute apart, on both engines (02.12.2026).
+  vinted: 180_000,
   grailed: 8_000,
   vestiaire: 5_000,
   sanpetuna: 5_000,
+  ricardo: 6_000,
+  tutti: 8_000,
 };
 
 /** First pause after a block; doubles on each repeat block, up to a day. */

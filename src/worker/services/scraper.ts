@@ -88,6 +88,8 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 export const ENRICH_REFRESH_DAYS = 7;
 /** A card price seen this recently is trusted over anything read on the detail page. */
 const CARD_PRICE_FRESH_DAYS = 3;
+/** How long a search page may wait for its platform slot. */
+const SEARCH_SLOT_WAIT_MS = 90_000;
 /** Detail pages queued per search job. */
 const ENRICH_PER_JOB = 25;
 
@@ -153,15 +155,16 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
       const url = buildSearchUrl(platform, searchQuery, pageNumber);
       try {
-        const cards = await withPlatformSlot(env, platformId, () => scrapeCards(env, url, selector.productCard));
+        // Search pages may wait longer for their slot than single page reads (Vinted: 60 s spacing).
+        const cards = await withPlatformSlot(env, platformId, () => withEngines(platformId, engine => scrapeCards(env, url, selector.productCard, engine)), SEARCH_SLOT_WAIT_MS);
         track(env, cards.length ? 'search_page' : 'search_empty', platformId, { value: cards.length, note: searchQuery });
         if (cards.length === 0) {
           // The AI fallback is a second visit; it also tells a block page apart from an empty result.
-          const fallback = await withPlatformSlot(env, platformId, async () => {
-            const result = await extractListingsWithAi(env, url, platform);
+          const fallback = await withPlatformSlot(env, platformId, () => withEngines(platformId, async engine => {
+            const result = await extractListingsWithAi(env, url, platform, engine);
             if (result.products.length === 0 && BLOCK_PATTERN.test(result.diagnostic)) throw new BlockedError(result.diagnostic);
             return result;
-          });
+          }), SEARCH_SLOT_WAIT_MS);
           products.push(...fallback.products);
           if (fallback.products.length === 0) {
             errors.push(`Page ${pageNumber}: no listings found (${fallback.diagnostic})`);
@@ -242,7 +245,7 @@ async function queueEnrichment(env: Env, platformId: string, products: ScrapedPr
  * (it served "You are rate limited" pages at 3–6 parallel reads), so its reads
  * are spread a minute apart; the others tolerate a faster pace.
  */
-const ENRICH_SPACING_SECONDS: Record<string, number> = { vinted: 60, grailed: 8, vestiaire: 5 };
+const ENRICH_SPACING_SECONDS: Record<string, number> = { vinted: 180, grailed: 8, vestiaire: 5, ricardo: 6, tutti: 8 };
 
 export async function enqueueEnrich(env: Env, platformId: string | null, productIds: string[]): Promise<void> {
   const position: Record<string, number> = {};
@@ -267,9 +270,52 @@ export async function enqueueEnrich(env: Env, platformId: string | null, product
   }
 }
 
-async function scrapeCards(env: Env, url: string, selector: string): Promise<BrowserElement[]> {
+/** Browser Run engines: the alternate `kitesurf` backend, or the default one. */
+export type BrowserEngine = 'kitesurf' | 'default';
+
+/**
+ * Engine order per platform. Vinted blocks the kitesurf backend's traffic but
+ * serves the default engine (tested 02.12.2026), so it starts there; the
+ * others keep kitesurf first. The second engine is the fallback.
+ */
+export const ENGINE_ORDER: Record<string, BrowserEngine[]> = {
+  vinted: ['default', 'kitesurf'],
+};
+const DEFAULT_ENGINES: BrowserEngine[] = ['kitesurf', 'default'];
+
+const engineOption = (engine: BrowserEngine) => (engine === 'kitesurf' ? { browser: 'kitesurf' as const } : {});
+
+/** Browser errors worth one more try on the other engine (crashes, 5xx). */
+export function isTransientBrowserError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /HTTP 5\d\d|scrape failed|target crashed|timed? ?out|no detail-page text/i.test(message);
+}
+
+/**
+ * Runs one page visit with the platform's engines in order: a block page or a
+ * transient browser error moves on to the next engine. Throws BlockedError
+ * only if every engine was blocked.
+ */
+export async function withEngines<T>(platformId: string, visit: (engine: BrowserEngine) => Promise<T>): Promise<T> {
+  const engines = ENGINE_ORDER[platformId] ?? DEFAULT_ENGINES;
+  let lastError: unknown;
+  let blocked = 0;
+  for (const engine of engines) {
+    try {
+      return await visit(engine);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof BlockedError) blocked += 1;
+      else if (!isTransientBrowserError(error)) throw error;
+    }
+  }
+  if (blocked === engines.length) throw lastError;
+  throw lastError instanceof BlockedError ? new Error(`Browser errors on ${platformId} (one engine blocked)`) : lastError;
+}
+
+async function scrapeCards(env: Env, url: string, selector: string, engine: BrowserEngine = 'kitesurf'): Promise<BrowserElement[]> {
   const response = await env.BROWSER.quickAction('scrape', {
-    browser: 'kitesurf',
+    ...engineOption(engine),
     url,
     elements: [{ selector }],
     userAgent: USER_AGENT,
@@ -296,9 +342,10 @@ async function extractListingsWithAi(
   env: Env,
   url: string,
   platform: PlatformRow,
+  engine: BrowserEngine = 'kitesurf',
 ): Promise<{ products: ScrapedProduct[]; diagnostic: string }> {
   const response = await env.BROWSER.quickAction('json', {
-    browser: 'kitesurf',
+    ...engineOption(engine),
     url,
     prompt: `Extract the actual second-hand product listings from this search-results page. Return one JSON object with keys page_title, page_excerpt, products. page_excerpt is a short factual description of what the page displays if no products are present. products is an array of objects with exactly these keys: title, brand, url, price_text, original_price_text, size_text, condition, image_url, seller_location. Include only real individual listings, never navigation links, recommendations, or invented products. Keep each listing's real product URL and full title. Use null for unknown values and an empty products array when there are no listings.`,
     userAgent: USER_AGENT,
@@ -348,7 +395,7 @@ function buildSearchUrl(platform: PlatformRow, query: string, page: number): str
   return url.toString();
 }
 
-function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedProduct | null {
+export function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedProduct | null {
   const html = card.html;
   let title = '';
   let brand: string | null = null;
@@ -357,6 +404,7 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
   let condition = '';
   let sizeField = '';
   let sellerLocation = '';
+  let description: string | null = null;
   const href = attribute(card, 'href') || extractHref(html);
 
   if (platform.id === 'vestiaire') {
@@ -387,6 +435,22 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
     const subtitle = cleanText(extractAttributeEnding(html, 'data-testid', '--description-subtitle'));
     sizeField = alt.match(/,\s*Size:\s*([^,]+)/i)?.[1]?.trim() || subtitle;
     condition = subtitle.split('·').slice(1).join('·').trim();
+  } else if (platform.id === 'ricardo') {
+    // Card = the listing anchor. Text: "<title> | Grösse M | <brand> 80.00 (1 Gebot) 129.00 Sofort kaufen …"
+    const fields = parseRicardoCard(card.text || cleanText(html));
+    title = cleanText(extractListingImageAlt(html, 'img.ricardostatic.ch')) || fields.title;
+    brand = fields.brand;
+    priceText = fields.priceText;
+    sizeField = fields.sizeField;
+  } else if (platform.id === 'tutti') {
+    // Card text: "<photos> <town>, <zip>, <when> <title> <description…> 150.-"
+    title = cleanText(extractTag(html, 'h2')) || cleanText(extractImageAlt(html));
+    const text = (card.text || cleanText(html)).replace(/\s+/g, ' ').trim();
+    priceText = text.match(/(\d[\d'’ ]*)\.[-–]\s*$/)?.[1] ? `CHF ${text.match(/(\d[\d'’ ]*)\.[-–]\s*$/)![1]}` : '';
+    sellerLocation = text.match(/^\d*\s*([^,]+),\s*\d{4}/)?.[1]?.trim() ?? '';
+    const afterTitle = title && text.includes(title) ? text.slice(text.indexOf(title) + title.length) : '';
+    description = afterTitle.replace(/(\d[\d'’ ]*)\.[-–]\s*$/, '').trim() || null;
+    sizeField = parseExplicitEuSize(`${title} ${description ?? ''}`) ?? '';
   } else {
     title = cleanText(
       extractClass(html, 's-item__title') ||
@@ -410,19 +474,68 @@ function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedP
   url.hash = '';
   // Tracking parameters do not identify a different product.
   url.search = '';
+  // Some result pages mix in other sites' listings (tutti shows ricardo ads); skip them.
+  const host = (value: string) => value.replace(/^www\./, '');
+  if (host(url.hostname) !== host(new URL(platform.base_url).hostname)) return null;
 
-  const image = extractImage(html);
+  const image = LISTING_IMAGE_HOSTS[platform.id] ? extractListingImageSrc(html, LISTING_IMAGE_HOSTS[platform.id]) : extractImage(html);
   return {
     externalId: externalIdFromUrl(url, platform.id),
     url: url.toString(),
     title,
     brand,
+    description,
     priceText,
     originalPriceText,
     condition,
     sizeField: sizeField || null,
     images: image ? [image] : [],
     sellerLocation,
+  };
+}
+
+/** Image CDN per platform, to skip badge icons when picking a card's photo. */
+const LISTING_IMAGE_HOSTS: Record<string, string> = {
+  ricardo: 'img.ricardostatic.ch',
+  tutti: 'c.tutti.ch',
+};
+
+function listingImageTag(html: string, host: string): string | null {
+  return [...html.matchAll(/<img[^>]*>/gi)].map(match => match[0]).find(tag => tag.includes(host)) ?? null;
+}
+
+function extractListingImageSrc(html: string, host: string): string | null {
+  const src = listingImageTag(html, host)?.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+  return src ? decodeEntities(src) : null;
+}
+
+function extractListingImageAlt(html: string, host: string): string {
+  return decodeEntities(listingImageTag(html, host)?.match(/\balt=["']([^"']*)["']/i)?.[1] ?? '');
+}
+
+/**
+ * ricardo.ch card text: "<title> | Grösse M | <brand> 80.00 (1 Gebot) 129.00 Sofort kaufen …".
+ * Auctions show a current bid and often a buy-now price; buy-now is what the
+ * coat costs today, so it wins. Prices are CHF ("2'900.00").
+ */
+export function parseRicardoCard(text: string): { title: string; brand: string | null; priceText: string; sizeField: string } {
+  const flat = text.replace(/\s+/g, ' ').replace(/^Boost\s+/i, '').trim();
+  const amount = String.raw`\d{1,3}(?:['’]\d{3})*\.\d{2}`;
+  const buyNow = flat.match(new RegExp(`(${amount})\\s*Sofort kaufen`))?.[1];
+  const bid = flat.match(new RegExp(`(${amount})\\s*\\(\\d+ Gebot`))?.[1];
+  const any = flat.match(new RegExp(amount))?.[0];
+  const price = buyNow ?? bid ?? any;
+  // Title, size and brand come before the first amount (bid or buy-now).
+  const head = any ? flat.slice(0, flat.indexOf(any)).trim() : flat;
+  const parts = head.split('|').map(part => part.trim()).filter(Boolean);
+  // Cards don't always separate fields with "|": find "Grösse 50" / "Grösse M" anywhere.
+  const sizePart = head.match(/gr(?:ö|oe?)(?:ss|ß)e\s*[:.]?\s*(?:\d{2}(?:\s*[-–/]\s*\d{2})?|XXXL|3XL|XXL|2XL|XL|XS|S|M|L)(?![\p{L}\d])/iu)?.[0] ?? '';
+  const brandPart = parts.length > 1 && !/gr(?:ö|oe?)(?:ss|ß)e/i.test(parts[parts.length - 1]) ? parts[parts.length - 1] : null;
+  return {
+    title: parts[0]?.replace(/,\s*$/, '') ?? '',
+    brand: brandPart && brandPart !== sizePart ? brandPart : null,
+    priceText: price ? `CHF ${price}` : '',
+    sizeField: sizePart,
   };
 }
 
@@ -502,6 +615,16 @@ function externalIdFromUrl(url: URL, platformId: string): string {
     const id = url.pathname.match(/\/(?:listings|items)\/(\d+)/i)?.[1];
     if (id) return id;
   }
+  if (platformId === 'ricardo') {
+    // /de/a/<slug>-1303551994/
+    const id = url.pathname.match(/-(\d{6,})\/?$/)?.[1];
+    if (id) return id;
+  }
+  if (platformId === 'tutti') {
+    // /de/vi/84510680 (also /fr/vi/…)
+    const id = url.pathname.match(/\/vi\/(?:[^/]+\/)*?(\d{5,})/)?.[1];
+    if (id) return id;
+  }
   const item = url.pathname.match(/\/itm\/(?:[^/]+\/)?(\d{9,})/)?.[1];
   if (item) return item;
   const last = url.pathname.split('/').filter(Boolean).pop();
@@ -544,9 +667,10 @@ async function saveProduct(
 ): Promise<'new' | 'updated'> {
   const id = generateProductId(platformId, product.externalId);
   const now = new Date().toISOString();
-  const existing = await env.DB.prepare('SELECT id, enriched_at FROM products WHERE id = ?')
+  const existing = await env.DB.prepare(`SELECT id, enriched_at, title, brand, description, color_primary, size_eu,
+      length_cm, condition, seller_location, image_urls, thumbnail_url FROM products WHERE id = ?`)
     .bind(id)
-    .first<{ id: string; enriched_at: string | null }>();
+    .first<{ id: string; enriched_at: string | null } & Record<string, unknown>>();
   const text = `${product.title} ${product.description || ''}`;
   const materials = extractMaterials(text);
   const color = detectColor(text);
@@ -608,10 +732,24 @@ async function saveProduct(
     // overwrite facts read from the detail page with thinner card guesses.
     delete row.listed_at;
     if (existing.enriched_at) {
-      for (const key of ['title', 'brand', 'description', 'color_primary', 'color_hex', 'is_black', 'color_score', 'is_coat',
-        'size_eu', 'size_measured_length_cm', 'length_cm', 'condition', 'image_urls', 'thumbnail_url', 'seller_location']) {
-        delete row[key];
+      // Detail-page facts win; the card only fills fields the page left empty.
+      const fillable: Record<string, string[]> = {
+        brand: ['brand'],
+        description: ['description'],
+        size_eu: ['size_eu'],
+        length_cm: ['length_cm', 'size_measured_length_cm'],
+        condition: ['condition'],
+        seller_location: ['seller_location'],
+        color_primary: ['color_primary', 'color_hex', 'is_black', 'color_score'],
+        image_urls: ['image_urls'],
+        thumbnail_url: ['thumbnail_url'],
+      };
+      for (const [stored, keys] of Object.entries(fillable)) {
+        const gap = existing[stored] === null || existing[stored] === undefined || existing[stored] === '[]';
+        if (!gap || row[keys[0]] === null || row[keys[0]] === undefined) for (const key of keys) delete row[key];
       }
+      delete row.title;
+      delete row.is_coat;
       for (const key of MATERIAL_KEYS) delete row[`material_${key}_pct`];
       // Gender/cut from the card only fill gaps; they never erase detail-page facts.
       if (gender === null) delete row.gender;
@@ -697,9 +835,9 @@ export function isRemovedPage(h1: string, text: string): boolean {
   return text.length < 4000 && /\b(?:page not found|404 error|this page (?:doesn'?t|does not) exist)\b/i.test(head);
 }
 
-async function fetchDetailPage(env: Env, url: string): Promise<DetailPage> {
+async function fetchDetailPage(env: Env, url: string, engine: BrowserEngine = 'kitesurf'): Promise<DetailPage> {
   const response = await env.BROWSER.quickAction('scrape', {
-    browser: 'kitesurf',
+    ...engineOption(engine),
     url,
     elements: [{ selector: 'body' }],
     userAgent: USER_AGENT,
@@ -763,7 +901,7 @@ export async function enrichProduct(
   // next maintenance run queues it again.
   let page: DetailPage;
   try {
-    page = await withPlatformSlot(env, product.platform_id, () => fetchDetailPage(env, product.url));
+    page = await withPlatformSlot(env, product.platform_id, () => withEngines(product.platform_id, engine => fetchDetailPage(env, product.url, engine)));
     track(env, 'page_read', product.platform_id, { productId });
   } catch (error) {
     if (error instanceof PlatformPausedError) {
@@ -983,6 +1121,10 @@ function extractDetailImages(html: string, externalId: string, platformId: strin
       urls.add(url);
     } else if (platformId === 'grailed' && url.includes('media-assets.grailed.com')) {
       urls.add(url);
+    } else if (platformId === 'ricardo' && url.includes('img.ricardostatic.ch/images/')) {
+      urls.add(url.replace(/\/t_\d+\//, '/t_1000/'));
+    } else if (platformId === 'tutti' && /c\.tutti\.ch\/(?:images|big|thumbnail)\//.test(url)) {
+      urls.add(url.replace('/thumbnail/', '/big/'));
     } else if (platformId === 'sanpetuna' && url.includes('/cdn/shop/')) {
       const alt = decodeEntities(tag.match(/\balt=["']([^"']*)["']/i)?.[1] || '');
       if (heading && alt.toLowerCase().includes(heading.toLowerCase())) urls.add(url);

@@ -210,6 +210,8 @@ export function classifyCoat(title: string): boolean | null {
   if (/sport[\s-]*coat|suit[\s-]*coat|coatigan|coat[\s-]*hanger/iu.test(title) && !/overcoat|topcoat/iu.test(title)) return false;
   if (COAT_WORDS.test(title)) return true;
   if (NOT_COAT_WORDS.test(title) || /(?<![\p{L}])jackets?(?![\p{L}])/iu.test(title)) return false;
+  // German / French / Italian non-coats ("Strickjacke", "Weste", "Sakko", "veste", "giacca").
+  if (/jacke(?![\p{L}])|(?<![\p{L}])(?:weste|gilet|gillet|sakko|anzug|pullover|schal|hose|veste|blouson|giacca|gilè)(?![\p{L}])/iu.test(title)) return false;
   return null;
 }
 
@@ -248,8 +250,9 @@ export function detectGender(title: string, url = '', brand: string | null = nul
   if (/\/women[-_]?(?:clothing|swear)?\b|\/womenswear\//i.test(url)) return 'women';
   if (/\/men-clothing\/|\/menswear\//i.test(url)) return 'men';
   const text = `${title} ${brand || ''}`;
-  const women = WOMEN_WORDS.test(text);
-  const men = MEN_WORDS.test(text);
+  // German compounds: "Herrenmantel" / "Damenmantel", "Herren-Kaschmirmantel".
+  const women = WOMEN_WORDS.test(text) || /(?<![\p{L}])damen[\p{L}-]/iu.test(text);
+  const men = MEN_WORDS.test(text) || /(?<![\p{L}])herren[\p{L}-]/iu.test(text);
   if (women && !men) return 'women';
   if (men && !women) return 'men';
   if (men && women) return 'unisex';
@@ -321,14 +324,14 @@ export function parseExplicitEuSize(text: string): string | null {
   // first so "Size 44L" is not read as EU 44.
   const suit = parseUsSuitSize(text);
   if (suit) return suit;
-  const labelled = text.match(/\b(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*|it\s*)?(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)
+  const labelled = text.match(/\b(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.?|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*|it\s*)?(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)
     || text.match(/\b(\d{2}(?:\s*[-–/]\s*\d{2})?)\s*(?:eu|it|fr|de)\b/i);
   const fromNumber = validEuSize(labelled?.[1]);
   if (fromNumber) return fromNumber;
   // Vinted-style "XL / 52"
   const slashed = validEuSize(text.match(/\b(?:XXXL|3XL|XXL|2XL|XL|XS|S|M|L)\s*\/\s*(\d{2})\b/i)?.[1]);
   if (slashed) return slashed;
-  const letter = text.match(/\b(?:size|taille|taglia)\s*[:.]?\s*(XXXL|3XL|XXL|2XL|XL|XS|S|M|L)\b/i)?.[1]?.toUpperCase();
+  const letter = text.match(/(?<![\p{L}])(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.)\s*[:.]?\s*(XXXL|3XL|XXL|2XL|XL|XS|S|M|L)(?![\p{L}\d])/iu)?.[1]?.toUpperCase();
   return letter ? LETTER_TO_EU[letter] ?? null : null;
 }
 

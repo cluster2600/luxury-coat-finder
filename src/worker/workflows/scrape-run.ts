@@ -11,7 +11,13 @@ export interface ScrapeRunParams {
 }
 
 /** Platforms whose search pages the scheduled run covers (working card selectors). */
-export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted'];
+export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted', 'ricardo', 'tutti'];
+
+/** Swiss marketplaces are searched in German and French, the languages sellers write in. */
+export const PLATFORM_QUERIES: Record<string, string[]> = {
+  ricardo: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel herren', 'manteau cachemire homme', 'vikunja mantel'],
+  tutti: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel', 'manteau cachemire homme'],
+};
 
 /**
  * Searches run inside each platform's men's (coat) section. No size in the
@@ -41,13 +47,15 @@ export interface SearchStepResult {
 /** Runs one search synchronously (same code path as a queued search job). */
 export async function runSearchJob(env: Env, platform: string, query: string, reason: string): Promise<SearchStepResult> {
   const jobId = `${reason}_${platform}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
-  const params = { maxPages: 2, useBrowser: true, priority: 3 };
+  // One Vinted page holds ~96 coats, and Vinted only tolerates a visit every few minutes.
+  const maxPages = platform === 'vinted' ? 1 : 2;
+  const params = { maxPages, useBrowser: true, priority: 3 };
   await env.DB.prepare(`
     INSERT INTO scrape_jobs (id, platform_id, job_type, status, search_query, search_params, started_at)
     VALUES (?, ?, 'search', 'pending', ?, ?, ?)
   `).bind(jobId, platform, query, JSON.stringify(params), new Date().toISOString()).run();
 
-  await processScrapeQueue({ kind: 'search', jobId, platformId: platform, searchQuery: query, searchParams: params, maxPages: 2, useBrowser: true, priority: 3 }, env);
+  await processScrapeQueue({ kind: 'search', jobId, platformId: platform, searchQuery: query, searchParams: params, maxPages, useBrowser: true, priority: 3 }, env);
 
   const job = await env.DB.prepare('SELECT * FROM scrape_jobs WHERE id = ?').bind(jobId).first<ScrapeJobRow>();
   return {
@@ -83,7 +91,8 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
 
     const searches = await Promise.all(platforms.map(async platform => {
       const results: SearchStepResult[] = [];
-      for (const query of queries) {
+      const platformQueries = event.payload.queries?.length ? queries : PLATFORM_QUERIES[platform] ?? queries;
+      for (const query of platformQueries) {
         const result = await step.do(
           `search ${platform}: ${query}`,
           { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },

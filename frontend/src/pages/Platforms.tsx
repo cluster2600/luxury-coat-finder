@@ -12,6 +12,8 @@ const SCRAPED: Record<string, string> = {
   vestiaire: 'Searched every 6 hours.',
   grailed: 'Searched every 6 hours.',
   vinted: 'Searched every 6 hours.',
+  ricardo: 'Swiss marketplace, searched in German and French every 6 hours. No customs.',
+  tutti: 'Swiss classifieds, searched in German and French every 6 hours. No customs.',
   sanpetuna: 'Individual listings only, added by URL.',
 };
 
