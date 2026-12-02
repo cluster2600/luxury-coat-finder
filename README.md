@@ -25,36 +25,73 @@ A single Cloudflare Worker serves both the API (Hono, under `/api/*`) and the Re
 ```mermaid
 flowchart LR
     U[Browser] --> W[Worker<br/>Hono router]
-    W -->|/api/*| API[Routes:<br/>products, platforms, stats, health<br/>me + scrape = owner token]
+    MC[MCP client<br/>e.g. Claude] -->|/mcp| W
+    W -->|/api/*| API[API]
+    W -->|/img/*| IMG[Images binding<br/>resize R2 photos]
     W -->|everything else| A[ASSETS<br/>React SPA]
-    API --> D1[(D1)]
-    C[Cron 0 */6 * * *] -->|search jobs| Q[[Queue<br/>luxury-coat-scrape]]
-    C --> M[Maintenance:<br/>CHF prices, re-parse,<br/>expire, re-checks]
-    M -->|enrich jobs| Q
-    API -->|POST /api/scrape| Q
-    Q --> S[Consumer]
-    S -->|search page| B[Browser Rendering]
-    S -->|detail page| B
-    S --> AI[Workers AI<br/>fact extraction]
-    S --> D1
-    S --> N[Alerts<br/>D1 + webhook]
+    ACC[Cloudflare Access] -.guards.-> W
+    C[Cron 0 */6 * * *] --> WF[Workflow<br/>ScrapeRunWorkflow]
+    WF -->|step per platform × query| S[Scraper]
+    WF -->|step| M[Maintenance]
+    M -->|enrich / visual / photos / embed| Q[[Queue]]
+    Q --> S
+    S -->|slot per visit| GOV[Durable Object<br/>PlatformGovernor]
+    S --> B[Browser Run]
+    S --> GW[AI Gateway] --> AI[Workers AI<br/>text, vision, embeddings]
+    S --> D1[(D1)]
+    S --> R2[(R2 photos)]
+    S --> V[(Vectorize<br/>lcf-listings)]
+    S --> AE[Analytics Engine<br/>lcf_events]
+    API --> D1
+    API --> V
 ```
 
-Queue messages come in three kinds: `search` (one search page → save cards → queue up to 25 detail reads), `detail` (an owner-submitted URL) and `enrich` (re-read one known listing). Each consumer runs at most 3 browser sessions, with at most 2 consumers in parallel.
+## Cloudflare services in use
+
+| Service | Role |
+|---|---|
+| Workers + Static Assets | API, SPA, `/img`, `/auth`, `/mcp` in one Worker |
+| D1 | Listings, price history, jobs, preferences, alerts (Time Travel: restore to any minute in the last 30 days) |
+| Queues | Fan-out of page reads (`enrich`), photo checks (`visual`), photo copies (`photos`), indexing (`embed`) |
+| Workflows | `lcf-scrape-run`: each scheduled run as durable steps (platform × query, then maintenance). `POST /api/scrape/run`, `GET /api/scrape/runs/:id` |
+| Durable Objects | `PlatformGovernor`, one per platform: evenly spaced visits across all consumers; after a block, a pause that doubles per repeat (2 h → 24 h) and recovers after 10 good visits. `POST /api/scrape/platforms/:id/unblock` |
+| Browser Run | Search pages and listing pages (`kitesurf` backend quick actions) |
+| Workers AI | Fact extraction (Llama 3.3 70B), photo check (Llama 4 Scout), embeddings (bge-m3, multilingual) |
+| AI Gateway | `luxury-coat-finder`: logs, cost and latency per model, 7-day cache, 120 calls/min cap; calls tagged with kind and product |
+| Vectorize | `lcf-listings`: meaning-based search, similar coats, cross-platform duplicates |
+| R2 + Images | Candidate photos stored once, served resized as WebP (`/img/<id>/<n>?w=`) |
+| Analytics Engine | `lcf_events`: search pages, page reads, blocks, removals, photo checks, price changes, alerts |
+| Secrets Store | Owner token (`lcf_admin_token`), optional alert webhook |
+| Access | Sign-in for the owner pages |
+| Rate limiting | 100 requests/min per IP on `/api/*` and `/mcp` |
+
+Health at a glance: `GET /api/stats/health` (also on the Platforms page).
 
 ## Access
 
-Public: search, product pages, facets, platforms, stats, health.
+Public: search, product pages, facets, platforms, stats, health, photos.
 
-Owner only (`Authorization: Bearer <ADMIN_TOKEN>`): everything under `/api/me` (preferences, saved coats, alerts) and `/api/scrape` (manual scrapes, maintenance). In the app, paste the token on the **Preferences** page; it is kept in the browser's localStorage. If `ADMIN_TOKEN` is not set on the Worker, owner endpoints return 503.
+Owner only: `/api/me/*` (preferences, saved coats, alerts), `/api/scrape/*` (runs, maintenance, single URLs) and `/mcp`. Two ways in:
 
-All `/api/*` calls (except health) are limited to 100 requests per minute per IP by the Workers rate-limiting binding.
+- **Sign in with Cloudflare.** The Access application "Luxury Coat Finder (owner)" protects `/auth/login` with the reusable policy "Owner only" (members of the Cloudflare account). After signing in, the browser holds a `CF_Authorization` cookie; the Worker verifies it (RS256 signature against the team's keys, AUD tag, issuer, expiry) on every owner call. The API itself stays outside Access so scripts keep working. Sign out: `/auth/logout`.
+- **Owner token** for scripts: `Authorization: Bearer <token>`, checked against the Secrets Store secret `lcf_admin_token`.
+
+### MCP
+
+`/mcp` is a stateless MCP server (Streamable HTTP, JSON responses) with tools `search_coats`, `get_coat`, `list_saved`, `save_coat`, `list_alerts`, `platform_health`. Add it to Claude Code:
+
+```bash
+claude mcp add --transport http coat-finder https://luxury-coat-finder.career-ops-kitesurf-worker.workers.dev/mcp \
+  --header "Authorization: Bearer <owner token>"
+```
+
+It is implemented directly on JSON-RPC because the Agents SDK's `createMcpHandler` requires React 19 and zod 4 peer versions this project does not use.
 
 ## Tech stack
 
 - **Frontend**: React 18 + TypeScript + Vite + Tailwind CSS
 - **Backend**: Cloudflare Workers (Hono)
-- **Data**: D1 (SQLite), KV (FX cache), Queues, Browser Rendering, Workers AI
+- **Platform**: see [Cloudflare services in use](#cloudflare-services-in-use)
 - **Deployment**: one Worker with static assets on `*.workers.dev`
 - **CI**: GitHub Actions runs type check, unit tests, frontend build and a worker dry-run bundle on every push and PR
 
@@ -122,6 +159,21 @@ npm run db:migrate   # apply new D1 migrations (remote)
 npm run deploy       # vite build + wrangler deploy
 ```
 
+Before a data-changing migration, note the time: D1 Time Travel can restore the database to it (`npx wrangler d1 time-travel restore luxury-coat-finder --timestamp=<ISO time>`).
+
+### Workers Builds (deploy on push, preview per pull request)
+
+`preview_urls = true` and `.node-version` are set. Connect the repository once in the dashboard: **Workers & Pages → luxury-coat-finder → Settings → Builds → Connect**, choose `cluster2600/luxury-coat-finder`, then:
+
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Build command | `npm ci && npm run build:frontend` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch deploy command | `npx wrangler versions upload` (each pull request gets a preview URL) |
+
+Database migrations stay manual (`npm run db:migrate`), so a deploy never changes data on its own.
+
 ### Secrets
 
 Secrets live in the account's Cloudflare **Secrets Store** (`default_secrets_store`) and are bound in `wrangler.toml` under `[[secrets_store_secrets]]`. The Worker reads them with `await env.<BINDING>.get()`.
@@ -178,6 +230,13 @@ Owner (bearer token):
 | GET | `/api/scrape/jobs`, `/api/scrape/jobs/:id` | |
 | POST | `/api/scrape/jobs/:id/cancel`, `/retry` | Cancel works on pending jobs only |
 | POST | `/api/scrape/maintenance?backfill=N` | Run housekeeping now |
+| POST | `/api/scrape/run` | Start a scraping run (Workflow); body `{platforms?, queries?}` |
+| GET | `/api/scrape/runs/:id` | Run status and per-step results |
+| POST | `/api/scrape/platforms/:id/unblock` | Lift a platform's pause after a block |
+| POST | `/api/scrape/visual-check/:id` | Dry-run the photo check on one listing |
+| POST | `/mcp` | MCP server (see [MCP](#mcp)) |
+
+Public extras: `GET /api/stats/health` (per-platform governor state, coverage, last search) and `GET /img/:id/:n?w=` (stored photo, WebP).
 
 ### Search filters
 
@@ -215,7 +274,7 @@ Listings not yet confirmed as coats are multiplied by 0.85.
 - `enriched_at`: when the detail page was last read; `NULL` means only the search card is known.
 - `gender`: `men`, `women`, `unisex` or `NULL`; `cut`: `short`, `long` or `NULL`.
 - US/UK tailoring sizes are converted: `42L` / `42R` → EU 52 (chest + 10).
-- Detail reads are spaced per platform (Vinted 60 s apart, queued only by maintenance). A rate-limit page sets a 2-hour per-platform pause (`blocked:<platform>` in KV); a 404 page marks the listing removed.
+- Detail reads are spaced per platform (Vinted 60 s apart, queued only by maintenance). A rate-limit page pauses the platform in its `PlatformGovernor` (2 h, doubling on repeat blocks up to 24 h); a 404 page marks the listing removed.
 - Platforms other than Vestiaire, Grailed, Vinted and Sanpetuna are seeded but inactive: they have no working card selectors yet.
 
 ## License
