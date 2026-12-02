@@ -1,24 +1,8 @@
 import type { MessageBatch } from '@cloudflare/workers-types';
 import type { Env, ScrapeQueueMessage } from './types';
 import { processScrapeQueue } from './services/scraper';
-import { runMaintenance } from './services/maintenance';
 
-/** Platforms whose search pages the cron scrapes (the ones with working card selectors). */
-export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted'];
-
-/**
- * Searches run inside each platform's men's (coat) section. No size in the
- * query: platforms match "52" as text and drop listings that state the size
- * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
- */
-export const SCHEDULED_QUERIES = [
-  'cashmere coat',
-  'cashmere overcoat',
-  'alpaca coat',
-  'camel hair coat',
-  'vicuna coat',
-  'long cashmere coat',
-];
+export { SCHEDULED_PLATFORMS, SCHEDULED_QUERIES } from './workflows/scrape-run';
 
 export default {
   async queue(batch: MessageBatch<ScrapeQueueMessage>, env: Env): Promise<void> {
@@ -48,53 +32,16 @@ export default {
   },
 };
 
-/** Cron: queue the default searches, then run housekeeping. */
-export async function scheduledScrape(event: { cron: string }, env: Env): Promise<void> {
-  console.log(`Running scheduled scrape: ${event.cron}`);
-  const recentCutoff = new Date(Date.now() - 6 * 3600_000).toISOString();
-
+/**
+ * Cron: start a durable scraping run (Workflow). Every search and the
+ * maintenance pass are separate steps with their own retries and history.
+ */
+export async function scheduledScrape(event: { cron: string; scheduledTime?: number }, env: Env): Promise<void> {
+  const stamp = new Date(event.scheduledTime ?? Date.now()).toISOString().slice(0, 16).replace(/[:T]/g, '-');
   try {
-    const platforms = await env.DB.prepare(`
-      SELECT id FROM platforms WHERE is_active = 1 AND id IN (${SCHEDULED_PLATFORMS.map(() => '?').join(',')})
-    `).bind(...SCHEDULED_PLATFORMS).all<{ id: string }>();
-
-    for (const platform of platforms.results) {
-      for (const query of SCHEDULED_QUERIES) {
-        const recent = await env.DB.prepare(`
-          SELECT id FROM scrape_jobs
-          WHERE platform_id = ? AND search_query = ? AND status IN ('pending', 'running') AND started_at > ?
-        `).bind(platform.id, query, recentCutoff).first();
-        if (recent) {
-          console.log(`Skipping ${platform.id} - ${query}: recent job exists`);
-          continue;
-        }
-
-        const jobId = `scheduled_${platform.id}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
-        const params = { maxPages: 2, useBrowser: true, priority: 3 };
-        await env.DB.prepare(`
-          INSERT INTO scrape_jobs (id, platform_id, job_type, status, search_query, search_params, started_at)
-          VALUES (?, ?, 'search', 'pending', ?, ?, ?)
-        `).bind(jobId, platform.id, query, JSON.stringify(params), new Date().toISOString()).run();
-
-        await env.SCRAPE_QUEUE.send({
-          kind: 'search',
-          jobId,
-          platformId: platform.id,
-          searchQuery: query,
-          searchParams: params,
-          maxPages: 2,
-          useBrowser: true,
-          priority: 3,
-        });
-      }
-    }
+    const instance = await env.SCRAPE_RUN.create({ id: `cron-${stamp}`, params: { reason: 'cron' } });
+    console.log(`Started scrape run ${instance.id} for ${event.cron}`);
   } catch (error) {
-    console.error('Scheduled scrape error:', error);
-  }
-
-  try {
-    await runMaintenance(env);
-  } catch (error) {
-    console.error('Maintenance error:', error);
+    console.error('Could not start scrape run:', error);
   }
 }

@@ -73,3 +73,4 @@ export default {
 };
 export type { Env } from './types';
 export { PlatformGovernor } from './governor';
+export { ScrapeRunWorkflow } from './workflows/scrape-run';

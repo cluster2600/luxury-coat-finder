@@ -1,4 +1,4 @@
-import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding } from '@cloudflare/workers-types';
+import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding, Workflow } from '@cloudflare/workers-types';
 import type { PlatformGovernor } from './governor';
 
 export interface Env {
@@ -17,6 +17,9 @@ export interface Env {
 
   // One Durable Object per platform: visit spacing and pause after blocks
   GOVERNOR: DurableObjectNamespace<PlatformGovernor>;
+
+  // Durable scraping runs (Workflows)
+  SCRAPE_RUN: Workflow<import('./workflows/scrape-run').ScrapeRunParams>;
 
   // Analytics Engine dataset for scraping events (optional: absent in tests)
   METRICS?: AnalyticsEngineDataset;

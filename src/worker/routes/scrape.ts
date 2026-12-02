@@ -149,6 +149,26 @@ scrapeRoute.post('/detail', zValidator('json', z.object({
   return c.json({ data: { jobId, productId }, error: null }, 202);
 });
 
+// Start a scraping run now (same Workflow the cron starts).
+scrapeRoute.post('/run', zValidator('json', z.object({
+  platforms: z.array(z.string()).max(10).optional(),
+  queries: z.array(z.string().min(1).max(100)).max(20).optional(),
+}).optional()), async (c) => {
+  const body = c.req.valid('json') ?? {};
+  const instance = await c.env.SCRAPE_RUN.create({ params: { reason: 'manual', ...body } });
+  return c.json({ data: { id: instance.id, status: await instance.status() }, error: null }, 202);
+});
+
+// Status of a scraping run (step results arrive in `output` when complete).
+scrapeRoute.get('/runs/:id', async (c) => {
+  try {
+    const instance = await c.env.SCRAPE_RUN.get(c.req.param('id'));
+    return c.json({ data: { id: instance.id, ...(await instance.status()) }, error: null });
+  } catch {
+    return c.json({ data: null, error: 'Run not found' }, 404);
+  }
+});
+
 // Lift a platform's pause after a block (e.g. after checking the site by hand).
 scrapeRoute.post('/platforms/:id/unblock', async (c) => {
   const platformId = c.req.param('id');
