@@ -80,6 +80,18 @@ Japanese second-hand stock is rich in cashmere and camel-hair coats. Notes:
 | Mercari Japan | Person-to-person marketplace | Website strongly bot-protected | Only if a legitimate route exists (official API or proxy-service feed). Not scraped around. |
 | Yahoo! Auctions Japan | Auctions, often cheap | No public API; proxy buying services | Same as Mercari. |
 
+## France: leboncoin
+
+Tested 2026-12-02: Browser Run gets a DataDome bot check
+(`geo.captcha-delivery.com`) instead of the search page, and leboncoin has no
+public search API. Per the ground rules it is not scraped around.
+
+Legitimate route, once the alert domain exists: the owner saves leboncoin
+searches with email alerts, those emails are routed to an Email Worker, and the
+Worker parses each alert into a `ScrapedProduct` (title, price, link, photo).
+Leboncoin delivery is France-only, so buying means a French delivery address or
+pickup near the border.
+
 ## Current source status (2026-12-02, 19:00 run)
 
 | Source | Status |
