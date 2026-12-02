@@ -79,3 +79,17 @@ export class FashionModel extends DurableObject {
     this.ctx.waitUntil(this.monitoring);
   }
 }
+
+interface Env {
+  FASHION_MODEL: DurableObjectNamespace<FashionModel>;
+}
+
+/**
+ * No public URL (workers_dev = false): only the luxury-coat-finder Worker
+ * reaches this through its FASHION_MODEL service binding.
+ */
+export default {
+  fetch(request: Request, env: Env): Promise<Response> {
+    return env.FASHION_MODEL.get(env.FASHION_MODEL.idFromName('default')).fetch(request);
+  },
+} satisfies ExportedHandler<Env>;

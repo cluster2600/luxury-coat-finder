@@ -44,22 +44,12 @@ class_name = "PlatformGovernor"
 tag = "v1-governor"
 new_sqlite_classes = ["PlatformGovernor"]
 
-# Marqo FashionSigLIP in a Cloudflare Container (experiment: coat length / garment from photos)
-[[containers]]
-class_name = "FashionModel"
-scheduling_policy = "durable_object"
-max_instances = 1
-
-[containers.images.base]
-dockerfile = "./containers/fashion-model/Dockerfile"
-
-[[durable_objects.bindings]]
-name = "FASHION_MODEL"
-class_name = "FashionModel"
-
-[[migrations]]
-tag = "v2-fashion-model"
-new_sqlite_classes = ["FashionModel"]
+# Marqo FashionSigLIP (experiment: coat length / garment from photos). Runs in a
+# Cloudflare Container owned by its own Worker (containers/fashion-model), which
+# Workers Builds builds on Cloudflare; this app only calls it.
+[[services]]
+binding = "FASHION_MODEL"
+service = "lcf-fashion-model"
 
 # Listing embeddings for meaning-based search, similar coats and duplicates
 [[vectorize]]

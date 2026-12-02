@@ -168,8 +168,7 @@ interface ContainerClassification {
 }
 
 async function classifyWithFashionModel(env: Pick<Env, 'FASHION_MODEL'>, images: string[], classes: Record<string, string[]>): Promise<ContainerClassification[]> {
-  const stub = env.FASHION_MODEL.get(env.FASHION_MODEL.idFromName('default'));
-  const response = await stub.fetch('http://fashion-model/classify', {
+  const response = await env.FASHION_MODEL.fetch('http://fashion-model/classify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ images, classes }),

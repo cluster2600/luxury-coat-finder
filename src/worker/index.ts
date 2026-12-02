@@ -78,5 +78,4 @@ export default {
 };
 export type { Env } from './types';
 export { PlatformGovernor } from './governor';
-export { FashionModel } from './fashion-model';
 export { ScrapeRunWorkflow } from './workflows/scrape-run';

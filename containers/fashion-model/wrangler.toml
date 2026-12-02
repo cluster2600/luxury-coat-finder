@@ -1,0 +1,26 @@
+# Marqo FashionSigLIP in a Cloudflare Container, as its own Worker.
+# Built and deployed by Workers Builds (root directory: containers/fashion-model),
+# so the 4 GB image is built on Cloudflare, not on a laptop.
+name = "lcf-fashion-model"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+
+[[containers]]
+class_name = "FashionModel"
+scheduling_policy = "durable_object"
+
+[containers.images.base]
+dockerfile = "./Dockerfile"
+
+[[durable_objects.bindings]]
+name = "FASHION_MODEL"
+class_name = "FashionModel"
+
+[[migrations]]
+tag = "v1-fashion-model"
+new_sqlite_classes = ["FashionModel"]
