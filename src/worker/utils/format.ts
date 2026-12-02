@@ -64,6 +64,7 @@ function normaliseRow(product: ProductData): Record<string, any> {
     cut: read('cut', 'cut', null),
     enrichedAt: read('enrichedAt', 'enriched_at', null),
     storedPhotos: read('storedPhotos', 'stored_photos', null),
+    duplicateOf: read('duplicateOf', 'duplicate_of', null),
 
     condition: p.condition ?? null,
     conditionNotes: read('conditionNotes', 'condition_notes', null),
@@ -184,6 +185,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     imageUrls: storedPhotos.length > 0 ? storedPhotos.map((_, index) => photoPath(p.id, index, 1200)) : imageUrls,
     thumbnailUrl: storedPhotos.length > 0 ? photoPath(p.id, 0, 480) : p.thumbnailUrl,
     sourceImageUrls: imageUrls,
+    duplicateOf: p.duplicateOf,
 
     sellerLocation: p.sellerLocation,
     shipsTo,

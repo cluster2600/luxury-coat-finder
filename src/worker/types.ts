@@ -1,4 +1,4 @@
-import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding, Workflow } from '@cloudflare/workers-types';
+import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding, Workflow, VectorizeIndex } from '@cloudflare/workers-types';
 import type { PlatformGovernor } from './governor';
 
 export interface Env {
@@ -17,6 +17,9 @@ export interface Env {
 
   // One Durable Object per platform: visit spacing and pause after blocks
   GOVERNOR: DurableObjectNamespace<PlatformGovernor>;
+
+  // Listing embeddings (Vectorize index lcf-listings, bge-m3, 1024 dims)
+  VECTORIZE: VectorizeIndex;
 
   // Durable scraping runs (Workflows)
   SCRAPE_RUN: Workflow<import('./workflows/scrape-run').ScrapeRunParams>;
@@ -225,6 +228,8 @@ export interface SearchFilters {
   gender?: 'men' | 'any';
   /** Show short styles (pea coats, bombers, puffers…); hidden by default. */
   includeShort?: boolean;
+  /** Internal: product id -> similarity for the text query (from Vectorize). */
+  semanticIds?: Map<string, number>;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   page?: number;
@@ -255,7 +260,9 @@ export interface ScrapeQueueMessage {
    * 'detail': user-submitted product URL (has a scrape_jobs row).
    * 'enrich': re-read one known product's detail page (no scrape_jobs row).
    */
-  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos';
+  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed';
+  /** For 'embed': a batch of listings to (re)index. */
+  productIds?: string[];
   productId?: string;
   jobId: string;
   platformId: string;

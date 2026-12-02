@@ -41,6 +41,11 @@ class_name = "PlatformGovernor"
 tag = "v1-governor"
 new_sqlite_classes = ["PlatformGovernor"]
 
+# Listing embeddings for meaning-based search, similar coats and duplicates
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "lcf-listings"
+
 # Durable scraping runs: one step per platform × query, then maintenance
 [[workflows]]
 name = "lcf-scrape-run"
@@ -92,6 +97,7 @@ MAX_CONCURRENT_SCRAPERS = "3"
 # Cloudflare Access app "Luxury Coat Finder (owner)" protecting /auth/login
 ACCESS_TEAM_DOMAIN = "white-lab-6f76.cloudflareaccess.com"
 ACCESS_AUD = "c1815e6a6173fe82d3258eba47254abf4ca7537e954169851f8f602d85eebc19"
+SCRAPE_TIMEOUT_MS = "120000"
 
 # Secrets live in the account's Cloudflare Secrets Store (default_secrets_store).
 # Owner bearer token for /api/me and /api/scrape.
@@ -106,7 +112,6 @@ secret_name = "lcf_admin_token"
 # binding = "ALERT_WEBHOOK_STORE"
 # store_id = "786afc6b3adb482ab24681b14eb1deff"
 # secret_name = "lcf_alert_webhook_url"
-SCRAPE_TIMEOUT_MS = "120000"
 
 # Observability
 [observability]

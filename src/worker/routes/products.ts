@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Env, SearchFilters, ProductData } from '../types';
 import { buildSearchQuery, calculateScores, sortProducts } from '../utils/search';
 import { formatProductResponse } from '../utils/format';
+import { semanticMatches, similarTo } from '../services/semantic';
 
 export const productsRoute = new Hono<{ Bindings: Env }>();
 
@@ -76,6 +77,13 @@ productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
   const startedAt = Date.now();
 
   try {
+    if (filters.q && filters.q.trim().length >= 3) {
+      // Meaning-based matches; a Vectorize/AI hiccup falls back to word search.
+      filters.semanticIds = await semanticMatches(c.env, filters.q.trim()).catch(error => {
+        console.warn('Semantic search unavailable, using word search only:', error);
+        return new Map();
+      });
+    }
     const { query, params } = buildSearchQuery(filters);
     const { results } = await c.env.DB.prepare(query).bind(...params).all<ProductData>();
 
@@ -173,6 +181,20 @@ productsRoute.get('/:id/similar', async (c) => {
     const row = await c.env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(id).first<ProductData>();
     if (!row) return c.json({ data: null, error: 'Product not found' }, 404);
     const product = formatProductResponse(row);
+
+    // Nearest listings by meaning (Vectorize), filtered like search results.
+    const nearest = await similarTo(c.env, id, 40).catch(() => []);
+    if (nearest.length > 0) {
+      const rows = await c.env.DB.prepare(`
+        SELECT * FROM products
+        WHERE id IN (${nearest.map(() => '?').join(',')})
+          AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND (is_coat IS NULL OR is_coat = 1)
+          AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      `).bind(...nearest).all<ProductData>();
+      const byId = new Map(rows.results.map(r => [(r as any).id as string, r]));
+      const ordered = nearest.map(other => byId.get(other)).filter((r): r is ProductData => Boolean(r)).slice(0, limit);
+      if (ordered.length > 0) return c.json({ data: ordered.map(formatProductResponse), error: null });
+    }
 
     const similar = await c.env.DB.prepare(`
       SELECT * FROM products

@@ -24,6 +24,7 @@ import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
 import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
+import { indexListings } from './semantic';
 import { track } from '../utils/metrics';
 
 export { BlockedError };
@@ -97,6 +98,10 @@ export function productIdFromUrl(platformId: string, productUrl: string): string
 export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env): Promise<void> {
   if (message.kind === 'enrich' && message.productId) {
     await enrichProduct(env, message.productId);
+    return;
+  }
+  if (message.kind === 'embed' && message.productIds?.length) {
+    await indexListings(env, message.productIds);
     return;
   }
   if (message.kind === 'photos' && message.productId) {
