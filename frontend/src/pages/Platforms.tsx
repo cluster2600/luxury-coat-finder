@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Loader2 } from 'lucide-react';
+import { ExternalLink, Loader2, PauseCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '../utils/api';
 import type { Platform } from '../types';
 
@@ -15,12 +15,57 @@ const SCRAPED: Record<string, string> = {
   sanpetuna: 'Individual listings only, added by URL.',
 };
 
+interface PlatformHealth {
+  id: string;
+  governor: { blockedUntil: string | null; lastBlockAt: string | null; today: { ok: number; blocked: number; error: number } } | null;
+  coverage: { listings: number; page_read: number; size_known: number; length_known: number; candidates: number } | null;
+  lastSearch: { status: string; completed_at: string; products_found: number } | null;
+}
+
+const timeFmt = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Live scraping health from /api/stats/health (per-platform governor + coverage). */
+const HealthBlock = ({ health }: { health?: PlatformHealth }) => {
+  if (!health) return null;
+  const g = health.governor;
+  const cov = health.coverage;
+  return (
+    <div className="mt-4 space-y-1 rounded-lg bg-luxury-50 p-3 text-xs text-luxury-600">
+      {g?.blockedUntil ? (
+        <p className="flex items-center gap-1.5 font-medium text-amber-700">
+          <PauseCircle className="h-3.5 w-3.5" /> Paused after a block until {timeFmt(g.blockedUntil)}
+        </p>
+      ) : (
+        <p className="flex items-center gap-1.5 font-medium text-emerald-700">
+          <CheckCircle2 className="h-3.5 w-3.5" /> Reachable
+        </p>
+      )}
+      {g && <p>Today: {g.today.ok} visits, {g.today.blocked} blocked, {g.today.error} errors</p>}
+      {cov && cov.listings > 0 && (
+        <p>
+          Listing pages read: {Math.round((cov.page_read / cov.listings) * 100)}% · size known {Math.round((cov.size_known / cov.listings) * 100)}% · length known {Math.round((cov.length_known / cov.listings) * 100)}%
+        </p>
+      )}
+      {health.lastSearch?.completed_at && (
+        <p>Last search {timeFmt(health.lastSearch.completed_at)}: {health.lastSearch.products_found} listings</p>
+      )}
+    </div>
+  );
+};
+
 export const Platforms = () => {
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [health, setHealth] = useState<Record<string, PlatformHealth>>({});
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    fetch('/api/stats/health')
+      .then(response => response.json() as Promise<{ data?: { platforms?: PlatformHealth[] } }>)
+      .then(body => {
+        setHealth(Object.fromEntries((body.data?.platforms ?? []).map(entry => [entry.id, entry])));
+      })
+      .catch(() => undefined);
     Promise.all([api.getPlatforms(), api.getFacets()]).then(([p, f]) => {
       setPlatforms((p.data ?? []).filter(platform => platform.id in SCRAPED));
       setCounts(f.data?.platforms ?? {});
@@ -45,6 +90,7 @@ export const Platforms = () => {
               <p className="mt-1 text-sm text-luxury-500">{SCRAPED[platform.id]}</p>
               <p className="mt-4 font-serif text-3xl text-luxury-950">{counts[platform.id] ?? 0}</p>
               <p className="text-xs uppercase tracking-widest text-luxury-400">active listings</p>
+              <HealthBlock health={health[platform.id]} />
               <div className="mt-6 flex items-center justify-between text-sm">
                 <Link to={`/search?platforms=${platform.id}`} className="font-medium text-luxury-800 hover:text-gold-700">
                   Browse listings →

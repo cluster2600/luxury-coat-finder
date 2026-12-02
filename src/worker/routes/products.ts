@@ -61,6 +61,43 @@ const searchSchema = z.object({
   limit: intWithDefault(24, 100),
 });
 
+/**
+ * Shared search (HTTP API and MCP tools): SQL filters, meaning matches,
+ * scoring, sorting and pagination over the whole filtered set.
+ */
+export async function searchProducts(env: Env, filters: SearchFilters) {
+  const page = filters.page || 1;
+  const limit = filters.limit || 24;
+  const startedAt = Date.now();
+  if (filters.q && filters.q.trim().length >= 3) {
+    // Meaning-based matches; a Vectorize/AI hiccup falls back to word search.
+    filters.semanticIds = await semanticMatches(env, filters.q.trim()).catch(error => {
+      console.warn('Semantic search unavailable, using word search only:', error);
+      return new Map();
+    });
+  }
+  const { query, params } = buildSearchQuery(filters);
+  const { results } = await env.DB.prepare(query).bind(...params).all<ProductData>();
+
+  const scored = results.map(row => {
+    const product = formatProductResponse(row);
+    return { ...product, ...calculateScores(product, filters) };
+  });
+  sortProducts(scored, filters.sortBy, filters.sortOrder);
+
+  const total = scored.length;
+  const products = scored.slice((page - 1) * limit, page * limit)
+    .map(product => ({ ...product, matchesCriteria: product.totalScore > 0.5 }));
+  return {
+    products,
+    total,
+    page,
+    limit,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
+    queryTimeMs: Date.now() - startedAt,
+  };
+}
+
 // Search products. Filtering happens in SQL; scoring, sorting and pagination
 // in JS over the whole filtered set, so order is correct across pages.
 productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
@@ -72,40 +109,9 @@ productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
   const maxPrice = c.req.query('maxPrice');
   if (maxPrice && !Number.isNaN(Number(maxPrice))) filters.maxPriceCents = Math.round(Number(maxPrice) * 100);
 
-  const page = filters.page || 1;
-  const limit = filters.limit || 24;
-  const startedAt = Date.now();
-
   try {
-    if (filters.q && filters.q.trim().length >= 3) {
-      // Meaning-based matches; a Vectorize/AI hiccup falls back to word search.
-      filters.semanticIds = await semanticMatches(c.env, filters.q.trim()).catch(error => {
-        console.warn('Semantic search unavailable, using word search only:', error);
-        return new Map();
-      });
-    }
-    const { query, params } = buildSearchQuery(filters);
-    const { results } = await c.env.DB.prepare(query).bind(...params).all<ProductData>();
-
-    const scored = results.map(row => {
-      const product = formatProductResponse(row);
-      return { ...product, ...calculateScores(product, filters) };
-    });
-    sortProducts(scored, filters.sortBy, filters.sortOrder);
-
-    const total = scored.length;
-    const products = scored.slice((page - 1) * limit, page * limit)
-      .map(product => ({ ...product, matchesCriteria: product.totalScore > 0.5 }));
-
     return c.json({
-      data: {
-        products,
-        total,
-        page,
-        limit,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
-        queryTimeMs: Date.now() - startedAt,
-      },
+      data: await searchProducts(c.env, filters),
       error: null,
       meta: { timestamp: new Date().toISOString(), requestId: crypto.randomUUID() },
     });

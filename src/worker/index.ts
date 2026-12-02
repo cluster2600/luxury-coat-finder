@@ -9,6 +9,7 @@ import { platformsRoute } from './routes/platforms';
 import { scrapeRoute } from './routes/scrape';
 import { meRoute } from './routes/me';
 import { statsRoute } from './routes/stats';
+import { mcpRoute } from './routes/mcp';
 import { healthRoute } from './routes/health';
 import { rateLimit } from './utils/auth';
 import { servePhoto } from './services/photos';
@@ -40,6 +41,10 @@ app.route('/api/me', meRoute);
 app.route('/api/stats', statsRoute);
 
 app.all('/api/*', c => c.json({ data: null, error: 'Not found', path: c.req.path }, 404));
+
+// Remote MCP server for MCP clients (owner only).
+app.use('/mcp', rateLimit);
+app.route('/mcp', mcpRoute);
 
 // Sign-in: Cloudflare Access guards /auth/login; reaching it means the owner signed in.
 app.get('/auth/login', async (c) => {

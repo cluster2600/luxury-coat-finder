@@ -2,6 +2,9 @@ name = "luxury-coat-finder"
 main = "src/worker/index.ts"
 compatibility_date = "2026-11-30"
 compatibility_flags = ["nodejs_compat"]
+# Every uploaded version (e.g. from a pull request via Workers Builds) gets its own preview URL.
+workers_dev = true
+preview_urls = true
 
 # Static assets (frontend) - served by Worker
 [assets]
@@ -9,7 +12,7 @@ directory = "dist/frontend"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 # Browser navigations to these paths must reach the Worker, not the SPA fallback.
-run_worker_first = ["/api/*", "/img/*", "/auth/*"]
+run_worker_first = ["/api/*", "/img/*", "/auth/*", "/mcp"]
 
 # D1 Database for product storage
 [[d1_databases]]
