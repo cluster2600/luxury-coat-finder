@@ -22,6 +22,7 @@ import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
+import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
 import { track } from '../utils/metrics';
 
@@ -96,6 +97,10 @@ export function productIdFromUrl(platformId: string, productUrl: string): string
 export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env): Promise<void> {
   if (message.kind === 'enrich' && message.productId) {
     await enrichProduct(env, message.productId);
+    return;
+  }
+  if (message.kind === 'photos' && message.productId) {
+    await storePhotosForProduct(env, message.productId);
     return;
   }
   if (message.kind === 'visual' && message.productId) {
@@ -728,6 +733,7 @@ interface ProductForEnrichment {
   color_primary: string | null;
   image_urls: string | null;
   thumbnail_url: string | null;
+  stored_photos: string | null;
 }
 
 /**
@@ -741,7 +747,7 @@ export async function enrichProduct(
   options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
 ): Promise<void> {
   const product = await env.DB.prepare(`SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold, price_current_cents, last_seen_at,
-      is_coat, gender, cut, length_cm, is_black, color_primary, image_urls, thumbnail_url FROM products WHERE id = ?`)
+      is_coat, gender, cut, length_cm, is_black, color_primary, image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?`)
     .bind(productId)
     .first<ProductForEnrichment>();
   if (!product) return;
@@ -909,7 +915,13 @@ export async function enrichProduct(
     && !merged<number>('is_black', product.is_black);
   if (stillCandidate) {
     const photoUrls = images.length > 0 ? images : storedImages(product);
-    const visual = photoUrls.length > 0 ? await visualCheck(env, photoUrls, String(updates.title ?? product.title), productId) : null;
+    // A candidate's photos are kept in R2 (thumbnails survive expiry/hotlink blocks).
+    let stored = parseStoredPhotos(product.stored_photos);
+    if (stored.length === 0 && photoUrls.length > 0) stored = await storePhotos(env, productId, photoUrls);
+    const preloaded = stored.length > 0 ? await storedPhotoDataUris(env, stored).catch(() => []) : [];
+    const visual = photoUrls.length > 0 || preloaded.length > 0
+      ? await visualCheck(env, photoUrls, String(updates.title ?? product.title), productId, preloaded)
+      : null;
     if (visual) {
       updates.visual_facts = JSON.stringify(visual);
       updates.visual_checked_at = now;

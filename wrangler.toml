@@ -18,8 +18,12 @@ migrations_dir = "migrations"
 
 # R2 Bucket for images
 [[r2_buckets]]
-binding = "IMAGES"
+binding = "PHOTOS"
 bucket_name = "luxury-coat-images"
+
+# Images binding: resizes stored photos on the fly (/img/<productId>/<n>?w=)
+[images]
+binding = "IMAGES"
 
 # KV namespace (FX rate cache)
 [[kv_namespaces]]

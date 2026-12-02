@@ -12,7 +12,7 @@ healthRoute.get('/', async (c) => {
     await c.env.CACHE.get('health-check');
     
     // Check R2
-    await c.env.IMAGES.head('health-check');
+    await c.env.PHOTOS.head('health-check');
     
     return c.json({
       status: 'healthy',

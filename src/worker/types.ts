@@ -1,12 +1,13 @@
-import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset } from '@cloudflare/workers-types';
+import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding } from '@cloudflare/workers-types';
 import type { PlatformGovernor } from './governor';
 
 export interface Env {
   // Database
   DB: D1Database;
 
-  // Storage
-  IMAGES: R2Bucket;
+  // Listing photos (R2) and on-the-fly resizing (Images)
+  PHOTOS: R2Bucket;
+  IMAGES: ImagesBinding;
 
   // Cache (FX rates)
   CACHE: KVNamespace;
@@ -247,7 +248,7 @@ export interface ScrapeQueueMessage {
    * 'detail': user-submitted product URL (has a scrape_jobs row).
    * 'enrich': re-read one known product's detail page (no scrape_jobs row).
    */
-  kind?: 'search' | 'detail' | 'enrich' | 'visual';
+  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos';
   productId?: string;
   jobId: string;
   platformId: string;

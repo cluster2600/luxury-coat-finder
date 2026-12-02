@@ -1,4 +1,5 @@
 import type { ProductData } from '../types';
+import { parseStoredPhotos, photoPath } from '../services/photos';
 
 /**
  * D1 returns column names in snake_case (e.g. price_current_cents) while the
@@ -62,6 +63,7 @@ function normaliseRow(product: ProductData): Record<string, any> {
     gender: read('gender', 'gender', null),
     cut: read('cut', 'cut', null),
     enrichedAt: read('enrichedAt', 'enriched_at', null),
+    storedPhotos: read('storedPhotos', 'stored_photos', null),
 
     condition: p.condition ?? null,
     conditionNotes: read('conditionNotes', 'condition_notes', null),
@@ -118,6 +120,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   materialLabels.push(...otherMaterials);
 
   const imageUrls = parseJsonArray(p.imageUrls);
+  const storedPhotos = parseStoredPhotos(p.storedPhotos);
   const shipsTo = parseJsonArray(p.shipsTo);
 
   const discount = p.priceOriginalCents && p.priceCurrentCents && p.priceOriginalCents > p.priceCurrentCents
@@ -177,8 +180,10 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     condition: p.condition,
     conditionNotes: p.conditionNotes,
 
-    imageUrls,
-    thumbnailUrl: p.thumbnailUrl,
+    // Our stored copies (R2 + Images) when present; the platform's URLs otherwise.
+    imageUrls: storedPhotos.length > 0 ? storedPhotos.map((_, index) => photoPath(p.id, index, 1200)) : imageUrls,
+    thumbnailUrl: storedPhotos.length > 0 ? photoPath(p.id, 0, 480) : p.thumbnailUrl,
+    sourceImageUrls: imageUrls,
 
     sellerLocation: p.sellerLocation,
     shipsTo,

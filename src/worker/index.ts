@@ -11,6 +11,7 @@ import { meRoute } from './routes/me';
 import { statsRoute } from './routes/stats';
 import { healthRoute } from './routes/health';
 import { rateLimit } from './utils/auth';
+import { servePhoto } from './services/photos';
 
 import type { Env } from './types';
 import queueConsumer, { scheduledScrape } from './queue-consumer';
@@ -38,6 +39,9 @@ app.route('/api/me', meRoute);
 app.route('/api/stats', statsRoute);
 
 app.all('/api/*', c => c.json({ data: null, error: 'Not found', path: c.req.path }, 404));
+
+// Stored listing photos, resized on the fly (R2 + Images).
+app.get('/img/:id/:n', c => servePhoto(c.req.raw as any, c.env, c.executionCtx as any) as unknown as Response);
 
 // Everything else: static assets with SPA fallback (configured in wrangler.toml).
 // The asset response has immutable headers; copy it so secureHeaders can add its own.
