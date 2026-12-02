@@ -99,7 +99,7 @@ pickup near the border.
 | ricardo.ch | Working (292 seen, 9 new) |
 | Vestiaire | Working; page 2 sometimes fails with a Browser Run memory error |
 | tutti.ch | Working; price parsing fixed (description numbers were glued onto prices) |
-| Grailed | Broken: the search page renders but listings no longer appear where the parser expects them. Not a block; needs a parser update. |
+| Grailed | Fixed 2026-12-03: Grailed switched to hashed CSS class names; cards are now selected by structure and fields by class suffix (40 listings per page). |
 | Vinted | Intermittent: blocks after a few reads, then a 2-hour automatic pause. |
 
 ## Owner steps outstanding
