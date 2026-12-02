@@ -80,6 +80,8 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 
 /** Detail pages are re-read at most this often (prices and sold status change). */
 export const ENRICH_REFRESH_DAYS = 7;
+/** A card price seen this recently is trusted over anything read on the detail page. */
+const CARD_PRICE_FRESH_DAYS = 3;
 /** Detail pages queued per search job. */
 const ENRICH_PER_JOB = 25;
 
@@ -705,6 +707,8 @@ interface ProductForEnrichment {
   external_id: string;
   price_chf_cents: number | null;
   is_sold: number;
+  price_current_cents: number | null;
+  last_seen_at: string | null;
   is_coat: number | null;
   gender: string | null;
   cut: string | null;
@@ -725,7 +729,7 @@ export async function enrichProduct(
   productId: string,
   options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
 ): Promise<void> {
-  const product = await env.DB.prepare(`SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold,
+  const product = await env.DB.prepare(`SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold, price_current_cents, last_seen_at,
       is_coat, gender, cut, length_cm, is_black, color_primary, image_urls, thumbnail_url FROM products WHERE id = ?`)
     .bind(productId)
     .first<ProductForEnrichment>();
@@ -843,15 +847,25 @@ export async function enrichProduct(
   updates.is_sold = unavailable ? 1 : 0;
   updates.is_active = unavailable ? 0 : 1;
 
-  // Price
-  const priceSegment = text.match(/Listed by[\s\S]{0,600}?(?:Sizing guide|Add to Bag|DETAILS|Details)/i)?.[0]
-    || text.slice(0, 2200);
-  const priceMatches = [...priceSegment.matchAll(/(?:(?:CHF|EUR|USD|GBP|SEK|NOK|DKK|PLN|CZK)\s*\d[\d\s,.']*|\d[\d\s,.']*\s*(?:CHF|EUR|USD|GBP|SEK|NOK|DKK|PLN|CZK)|[$€£]\s*\d[\d,.]*)/gi)];
+  // Price. Search cards carry a clearly labelled price and refresh it on every
+  // scrape, so a recent card price always wins: generic "last number on the
+  // page" parsing picked up shipping costs and other listings' prices
+  // (Grailed $1,020 coats stored as $23, 01.12.2026). The page price is only
+  // used when no recent card price exists (URL-added listings, saved coats that
+  // dropped out of searches), and then the AI's reading of it comes first.
+  const cardPriceFresh = product.price_current_cents !== null
+    && product.last_seen_at !== null
+    && Date.now() - new Date(product.last_seen_at).getTime() < CARD_PRICE_FRESH_DAYS * 86400_000;
   let currentCents: number | null = null;
   let currency = 'EUR';
-  if (priceMatches.length > 0) {
-    const current = parsePrice(platformId === 'sanpetuna' ? priceMatches[0][0] : priceMatches[priceMatches.length - 1][0]);
-    const original = priceMatches.length > 1 ? parsePrice(priceMatches[0][0]) : null;
+  if (!cardPriceFresh) {
+    const aiPrice = facts?.price_text ? parsePrice(facts.price_text) : null;
+    const original = facts?.original_price_text ? parsePrice(facts.original_price_text) : null;
+    // Sanpetuna (no search cards) keeps its page parser: the first price near the top.
+    const sanpetunaPrice = platformId === 'sanpetuna'
+      ? parsePrice(text.slice(0, 2200).match(/(?:(?:CHF|EUR|USD|GBP)\s*\d[\d\s,.']*|\d[\d\s,.']*\s*(?:CHF|EUR|USD|GBP)|[$€£]\s*\d[\d,.]*)/i)?.[0] || '')
+      : null;
+    const current = sanpetunaPrice ?? aiPrice;
     if (current) {
       currentCents = current.current;
       currency = current.currency;
