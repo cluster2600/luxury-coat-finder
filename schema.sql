@@ -218,7 +218,7 @@ INSERT OR IGNORE INTO platforms (id, name, display_name, base_url, search_url_te
 -- Major luxury resale platforms
 ('vestiaire', 'vestiaire', 'Vestiaire Collective', 'https://www.vestiairecollective.com', 'https://www.vestiairecollective.com/search/?search=1&q={query}', 'https://cdn-images.vestiairecollective.com/logo.svg', 1, 1, 20, 1, '{"productCard":"a[data-cy^=\"catalog__productCard__\"]"}'),
 ('therealreal', 'therealreal', 'The RealReal', 'https://www.therealreal.com', 'https://www.therealreal.com/search?keywords={query}', 'https://www.therealreal.com/assets/logo.svg', 1, 1, 15, 1, '{"productCard": ".product-card", "title": ".product-card__name", "price": ".product-card__price", "brand": ".product-card__designer", "image": ".product-card__image img", "link": ".product-card__link", "condition": ".product-card__condition"}'),
-('grailed', 'grailed', 'Grailed', 'https://www.grailed.com', 'https://www.grailed.com/search?q={query}', 'https://grailed.com/assets/logo.svg', 1, 1, 20, 1, '{"productCard":"div[class*=\"UserItem_root__\"]"}'),
+('grailed', 'grailed', 'Grailed', 'https://www.grailed.com', 'https://www.grailed.com/search?q={query}', 'https://grailed.com/assets/logo.svg', 1, 1, 20, 1, '{"productCard":"div:has(> a[href*=\"/listings/\"])"}'),
 ('rebag', 'rebag', 'Rebag', 'https://www.rebag.com', 'https://www.rebag.com/search?q={query}', 'https://www.rebag.com/logo.svg', 1, 2, 20, 1, '{}'),
 ('fashionphile', 'fashionphile', 'Fashionphile', 'https://www.fashionphile.com', 'https://www.fashionphile.com/search?q={query}', 'https://www.fashionphile.com/logo.svg', 1, 2, 15, 1, '{}'),
 ('tradesy', 'tradesy', 'Tradesy', 'https://www.tradesy.com', 'https://www.tradesy.com/search?q={query}', 'https://www.tradesy.com/logo.svg', 1, 2, 20, 1, '{}'),

@@ -423,10 +423,15 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
     sizeField = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__size'));
     sellerLocation = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__location'));
   } else if (platform.id === 'grailed') {
-    brand = cleanText(extractClassPrefix(html, 'UserItem_designer__'));
-    const name = cleanText(extractClassPrefix(html, 'UserItem_title__'));
-    title = [brand, name].filter(Boolean).join(' ');
-    sizeField = cleanText(extractClassPrefix(html, 'UserItem_size__'));
+    // Class names are CSS-module hashes that change between Grailed releases
+    // ("UserItem_designer__x" until Nov 2026, then "Ok0BZq_designer"): match the
+    // field suffix only.
+    brand = cleanText(extractClassField(html, 'designer'));
+    const name = cleanText(extractClassField(html, 'title'));
+    // Sellers often repeat the designer in the title ("Burberry Camel coat").
+    const repeatsBrand = brand && name.toLowerCase().startsWith(brand.toLowerCase());
+    title = (repeatsBrand ? name : [brand, name].filter(Boolean).join(' ')) || cleanText(extractImageAlt(html));
+    sizeField = cleanText(extractClassField(html, 'size'));
     priceText = cleanText(extractByAttribute(html, 'data-testid', 'Current'));
     originalPriceText = cleanText(extractByAttribute(html, 'data-testid', 'Original'));
   } else if (platform.id === 'vinted') {
@@ -559,8 +564,10 @@ function extractByAttribute(html: string, attribute: string, value: string): str
   return match?.[2] ?? '';
 }
 
-function extractClassPrefix(html: string, prefix: string): string {
-  const match = html.match(new RegExp(`<([a-z0-9]+)[^>]*class=["'][^"']*${escapeRegExp(prefix)}[^"']*["'][^>]*>([\\s\\S]*?)<\\/\\1>`, 'i'));
+/** Content of the first element with a class token "<hash>_<field>" or "<Module>_<field>__<hash>". */
+function extractClassField(html: string, field: string): string {
+  const token = `(?<=["'\\s])[\\w-]+_${escapeRegExp(field)}(?:__[\\w-]+)?(?=\\s|["'])`;
+  const match = html.match(new RegExp(`<([a-z0-9]+)[^>]*class=["'](?:[^"']*?)${token}[^"']*["'][^>]*>([\\s\\S]*?)<\\/\\1>`));
   return match?.[2] ?? '';
 }
 
