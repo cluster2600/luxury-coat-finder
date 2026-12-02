@@ -18,6 +18,8 @@ export interface MaintenanceSummary {
   queuedRechecks: number;
   queuedBackfill: number;
   queuedVisual: number;
+  queuedPhotos: number;
+  queuedEmbeds: number;
 }
 
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -30,10 +32,10 @@ const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
  */
 export async function runMaintenance(
   env: Env,
-  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number } = {},
+  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0 };
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600 } = options;
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -147,6 +149,40 @@ export async function runMaintenance(
     })));
   }
   summary.queuedVisual = visual.results.length;
+
+  // 5d. Store photos in R2 for current candidates that don't have them yet
+  const photos = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE stored_photos IS NULL AND is_active = 1 AND is_sold = 0
+      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      AND is_black = 0 AND (image_urls IS NOT NULL OR thumbnail_url IS NOT NULL)
+    LIMIT ?
+  `).bind(photoLimit).all<{ id: string }>();
+  for (let i = 0; i < photos.results.length; i += 100) {
+    await env.SCRAPE_QUEUE.sendBatch(photos.results.slice(i, i + 100).map((row, index) => ({
+      delaySeconds: Math.min(index, 43_200),
+      body: { kind: 'photos' as const, productId: row.id, jobId: `photos_${row.id}`, platformId: row.id.split(':')[0], searchQuery: '' },
+    })));
+  }
+  summary.queuedPhotos = photos.results.length;
+
+  // 5e. (Re)index candidates in Vectorize when new or changed since last indexed
+  const toEmbed = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
+      AND (embedded_at IS NULL OR (enriched_at IS NOT NULL AND enriched_at > embedded_at))
+    LIMIT ?
+  `).bind(embedLimit).all<{ id: string }>();
+  const ids = toEmbed.results.map(row => row.id);
+  const batches: string[][] = [];
+  for (let i = 0; i < ids.length; i += 20) batches.push(ids.slice(i, i + 20));
+  for (let i = 0; i < batches.length; i += 100) {
+    await env.SCRAPE_QUEUE.sendBatch(batches.slice(i, i + 100).map((productIds, index) => ({
+      delaySeconds: Math.min(index * 3, 43_200),
+      body: { kind: 'embed' as const, productIds, jobId: `embed_${Date.now()}_${index}`, platformId: '', searchQuery: '' },
+    })));
+  }
+  summary.queuedEmbeds = ids.length;
 
   console.log('Maintenance:', JSON.stringify(summary));
   return summary;

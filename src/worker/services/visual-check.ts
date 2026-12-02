@@ -1,5 +1,7 @@
 import type { Env } from '../types';
 import { detectColor } from '../utils/parse';
+import { runAi } from '../utils/ai';
+import { parseStoredPhotos, storedPhotoDataUris, storePhotos } from './photos';
 
 /** Multimodal model on Workers AI. Images must be sent as base64 data URIs. */
 export const VISION_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
@@ -96,11 +98,14 @@ function parseFacts(raw: unknown): VisualFacts | null {
  * Looks at up to two listing photos. Returns null when no photo could be
  * fetched or the model's answer is unusable; callers then keep text facts.
  */
-export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], title: string): Promise<VisualFacts | null> {
-  const images = (await Promise.all(imageUrls.slice(0, 2).map(fetchImageDataUri))).filter((uri): uri is string => Boolean(uri));
+export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], title: string, productId?: string, preloaded: string[] = []): Promise<VisualFacts | null> {
+  // Stored copies (R2) first; the platform CDN only when nothing is stored.
+  const images = preloaded.length > 0
+    ? preloaded.slice(0, 2)
+    : (await Promise.all(imageUrls.slice(0, 2).map(fetchImageDataUri))).filter((uri): uri is string => Boolean(uri));
   if (images.length === 0) return null;
   try {
-    const result = await (env.AI as any).run(VISION_MODEL, {
+    const result = await runAi(env, VISION_MODEL, {
       messages: [{
         role: 'user',
         content: [
@@ -110,7 +115,7 @@ export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], tit
       }],
       max_tokens: 250,
       temperature: 0,
-    });
+    }, { kind: 'visual', productId });
     return parseFacts(result?.response);
   } catch (error) {
     console.warn('Visual check failed:', error);
@@ -123,13 +128,13 @@ export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], tit
  * (no page read). Used to backfill listings enriched before photo checks
  * existed. Applies the same gates and rules as the enrichment step.
  */
-export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB'>, productId: string): Promise<boolean> {
+export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | 'IMAGES' | 'METRICS'>, productId: string): Promise<boolean> {
   const row = await env.DB.prepare(`
-    SELECT id, title, image_urls, thumbnail_url, color_primary FROM products
+    SELECT id, title, image_urls, thumbnail_url, color_primary, stored_photos FROM products
     WHERE id = ? AND is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
       AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
       AND length_cm IS NULL AND is_black = 0
-  `).bind(productId).first<{ id: string; title: string; image_urls: string | null; thumbnail_url: string | null; color_primary: string | null }>();
+  `).bind(productId).first<{ id: string; title: string; image_urls: string | null; thumbnail_url: string | null; color_primary: string | null; stored_photos: string | null }>();
   if (!row) return false;
 
   let photos: string[] = [];
@@ -141,7 +146,10 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB'>, productId: s
   if (photos.length === 0 && row.thumbnail_url) photos = [row.thumbnail_url];
 
   const now = new Date().toISOString();
-  const facts = photos.length > 0 ? await visualCheck(env, photos, row.title) : null;
+  let stored = parseStoredPhotos(row.stored_photos);
+  if (stored.length === 0 && photos.length > 0) stored = await storePhotos(env, row.id, photos);
+  const preloaded = stored.length > 0 ? await storedPhotoDataUris(env, stored).catch(() => []) : [];
+  const facts = photos.length > 0 || preloaded.length > 0 ? await visualCheck(env, photos, row.title, row.id, preloaded) : null;
   const updates: Record<string, unknown> = { visual_checked_at: now, visual_facts: facts ? JSON.stringify(facts) : null };
   if (cutFromVisual(facts) === 'short') updates.cut = 'short';
   if (!row.color_primary && facts?.color) {

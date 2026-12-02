@@ -1,0 +1,114 @@
+/// <reference types="@cloudflare/workers-types" />
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
+import type { Env, ScrapeJobRow } from '../types';
+import { processScrapeQueue } from '../services/scraper';
+import { runMaintenance, type MaintenanceSummary } from '../services/maintenance';
+
+export interface ScrapeRunParams {
+  reason: 'cron' | 'manual';
+  platforms?: string[];
+  queries?: string[];
+}
+
+/** Platforms whose search pages the scheduled run covers (working card selectors). */
+export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted'];
+
+/**
+ * Searches run inside each platform's men's (coat) section. No size in the
+ * query: platforms match "52" as text and drop listings that state the size
+ * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
+ */
+export const SCHEDULED_QUERIES = [
+  'cashmere coat',
+  'cashmere overcoat',
+  'alpaca coat',
+  'camel hair coat',
+  'vicuna coat',
+  'long cashmere coat',
+];
+
+export interface SearchStepResult {
+  platform: string;
+  query: string;
+  jobId: string;
+  status: string;
+  found: number;
+  added: number;
+  updated: number;
+  error: string | null;
+}
+
+/** Runs one search synchronously (same code path as a queued search job). */
+export async function runSearchJob(env: Env, platform: string, query: string, reason: string): Promise<SearchStepResult> {
+  const jobId = `${reason}_${platform}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+  const params = { maxPages: 2, useBrowser: true, priority: 3 };
+  await env.DB.prepare(`
+    INSERT INTO scrape_jobs (id, platform_id, job_type, status, search_query, search_params, started_at)
+    VALUES (?, ?, 'search', 'pending', ?, ?, ?)
+  `).bind(jobId, platform, query, JSON.stringify(params), new Date().toISOString()).run();
+
+  await processScrapeQueue({ kind: 'search', jobId, platformId: platform, searchQuery: query, searchParams: params, maxPages: 2, useBrowser: true, priority: 3 }, env);
+
+  const job = await env.DB.prepare('SELECT * FROM scrape_jobs WHERE id = ?').bind(jobId).first<ScrapeJobRow>();
+  return {
+    platform,
+    query,
+    jobId,
+    status: job?.status ?? 'unknown',
+    found: job?.products_found ?? 0,
+    added: job?.products_new ?? 0,
+    updated: job?.products_updated ?? 0,
+    error: job?.error_message ? job.error_message.slice(0, 300) : null,
+  };
+}
+
+/**
+ * One scraping run: every platform × query as its own durable step (platforms
+ * in parallel, queries in order), then maintenance. Each step is retried on
+ * infrastructure errors and shows in the dashboard with its result. Page reads,
+ * photo checks and photo storage fan out through the queue from there.
+ */
+export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> {
+  async run(event: WorkflowEvent<ScrapeRunParams>, step: WorkflowStep) {
+    const reason = event.payload.reason ?? 'manual';
+    const queries = event.payload.queries?.length ? event.payload.queries : SCHEDULED_QUERIES;
+
+    const platforms = await step.do('list active platforms', async () => {
+      const wanted = event.payload.platforms?.length ? event.payload.platforms : SCHEDULED_PLATFORMS;
+      const rows = await this.env.DB.prepare(
+        `SELECT id FROM platforms WHERE is_active = 1 AND id IN (${wanted.map(() => '?').join(',')})`,
+      ).bind(...wanted).all<{ id: string }>();
+      return rows.results.map(row => row.id);
+    });
+
+    const searches = await Promise.all(platforms.map(async platform => {
+      const results: SearchStepResult[] = [];
+      for (const query of queries) {
+        const result = await step.do(
+          `search ${platform}: ${query}`,
+          { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },
+          () => runSearchJob(this.env, platform, query, reason),
+        );
+        results.push(result);
+        // A paused platform (blocked) will refuse the remaining queries too: stop early.
+        if (result.error && /paused after a block/.test(result.error)) break;
+      }
+      return results;
+    }));
+
+    const maintenance: MaintenanceSummary = await step.do(
+      'maintenance',
+      { retries: { limit: 2, delay: '1 minute' }, timeout: '10 minutes' },
+      () => runMaintenance(this.env),
+    );
+
+    const flat = searches.flat();
+    return {
+      searches: flat.length,
+      found: flat.reduce((sum, r) => sum + r.found, 0),
+      added: flat.reduce((sum, r) => sum + r.added, 0),
+      failed: flat.filter(r => r.status === 'failed' || r.error).map(r => `${r.platform}/${r.query}: ${r.error}`),
+      maintenance,
+    };
+  }
+}

@@ -1,5 +1,6 @@
 import type { Context, Next } from 'hono';
 import type { Env } from '../types';
+import { accessTokenFrom, verifyAccessJwt } from './access';
 
 /** Constant-time string comparison (avoids leaking the token through timing). */
 function safeEqual(a: string, b: string): boolean {
@@ -37,16 +38,24 @@ export async function readSecret(
  * Fails closed: if the secret is not configured, nobody gets in.
  */
 export async function requireOwner(c: Context<{ Bindings: Env }>, next: Next) {
-  const expected = await readSecret(c.env.ADMIN_TOKEN_STORE, c.env.ADMIN_TOKEN);
-  if (!expected) {
-    return c.json({ data: null, error: 'Owner token not configured on the server' }, 503);
+  // 1. Signed in through Cloudflare Access (browser cookie)
+  const accessToken = accessTokenFrom(c.req);
+  if (accessToken && await verifyAccessJwt(accessToken, c.env)) {
+    await next();
+    return;
   }
+  // 2. Owner bearer token (scripts, or pasted on the Preferences page)
   const header = c.req.header('authorization') || '';
   const token = header.replace(/^Bearer\s+/i, '');
-  if (!token || !safeEqual(token, expected)) {
-    return c.json({ data: null, error: 'Unauthorized' }, 401);
+  if (token) {
+    const expected = await readSecret(c.env.ADMIN_TOKEN_STORE, c.env.ADMIN_TOKEN);
+    if (!expected) return c.json({ data: null, error: 'Owner token not configured on the server' }, 503);
+    if (safeEqual(token, expected)) {
+      await next();
+      return;
+    }
   }
-  await next();
+  return c.json({ data: null, error: 'Unauthorized', signIn: '/auth/login' }, 401);
 }
 
 /** Per-IP API rate limit using the Workers rate-limiting binding. */

@@ -1,4 +1,5 @@
 import type { Env } from '../types';
+import { runAi } from '../utils/ai';
 
 export const EXTRACTION_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
@@ -63,10 +64,10 @@ Only report what the page states about this item. Never guess. Use null when a f
  * Asks Workers AI to read a detail page. Returns null on any failure; callers
  * fall back to the regex parsers, so the AI is an improvement, not a dependency.
  */
-export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, pageText: string): Promise<AiListingFacts | null> {
+export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, pageText: string, productId?: string): Promise<AiListingFacts | null> {
   const text = pageText.replace(/\n{3,}/g, '\n\n').slice(0, 7000);
   try {
-    const result = await (env.AI as any).run(EXTRACTION_MODEL, {
+    const result = await runAi(env, EXTRACTION_MODEL, {
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: `Listing title: ${title}\n\nPage text:\n${text}` },
@@ -74,7 +75,7 @@ export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, p
       response_format: { type: 'json_schema', json_schema: SCHEMA },
       max_tokens: 500,
       temperature: 0,
-    });
+    }, { kind: 'extract', productId });
     const raw = result?.response;
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== 'object') return null;

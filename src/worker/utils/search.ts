@@ -39,10 +39,17 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   // Long coats by default: pea coats, bombers, puffers etc. are hidden unless includeShort.
   if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short')");
 
+  // The same coat on two platforms is shown once.
+  conditions.push('duplicate_of IS NULL');
+
   if (filters.q) {
     const like = `%${filters.q}%`;
-    conditions.push('(title LIKE ? OR brand LIKE ? OR description LIKE ?)');
-    params.push(like, like, like);
+    // Word matches, plus listings whose meaning matches (Vectorize), capped by
+    // D1's bound-parameter limit.
+    const semantic = [...(filters.semanticIds?.keys() ?? [])].slice(0, 80);
+    const semanticClause = semantic.length ? ` OR id IN (${semantic.map(() => '?').join(',')})` : '';
+    conditions.push(`(title LIKE ? OR brand LIKE ? OR description LIKE ?${semanticClause})`);
+    params.push(like, like, like, ...semantic);
   }
 
   if (filters.materials?.length) {
@@ -157,12 +164,24 @@ export function calculateScores(product: Record<string, any>, filters: SearchFil
   let totalScore = materialScore * 0.4 + sizeScore * 0.25 + lengthScore * 0.2 + colorScore * 0.15;
   if (product.isCoat === null || product.isCoat === undefined) totalScore *= 0.85;
 
+  // With a text query, how well the listing matches the query counts too.
+  let queryScore: number | undefined;
+  if (filters.q) {
+    const similarity = filters.semanticIds?.get(String(product.id));
+    const words = String(filters.q).toLowerCase().split(/\s+/).filter(Boolean);
+    const text = `${product.title ?? ''} ${product.brand ?? ''}`.toLowerCase();
+    const wordHit = words.length > 0 && words.every(word => text.includes(word));
+    queryScore = Math.max(similarity ?? 0, wordHit ? 0.75 : 0);
+    totalScore = totalScore * 0.6 + queryScore * 0.4;
+  }
+
   const round = (value: number) => Math.round(value * 100) / 100;
   return {
     materialScore: round(materialScore),
     sizeScore: round(sizeScore),
     lengthScore: round(lengthScore),
     colorScore: round(colorScore),
+    ...(queryScore !== undefined ? { queryScore: round(queryScore) } : {}),
     totalScore: round(totalScore),
   };
 }

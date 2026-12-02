@@ -1,0 +1,3 @@
+-- Listing photos copied into R2 (bucket luxury-coat-images), served via /img/…
+ALTER TABLE products ADD COLUMN stored_photos TEXT;      -- JSON array of R2 keys
+ALTER TABLE products ADD COLUMN photos_stored_at DATETIME;

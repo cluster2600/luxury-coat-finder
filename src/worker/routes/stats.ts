@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { Env } from '../types';
+import { platformStatus } from '../utils/governor-client';
 
 export const statsRoute = new Hono<{ Bindings: Env }>();
 
@@ -75,6 +76,41 @@ statsRoute.get('/', async (c) => {
       data: null,
       error: error instanceof Error ? error.message : 'Failed to fetch stats',
     }, 500);
+  }
+});
+
+// Scraping health: per-platform governor state, data coverage, last search job.
+statsRoute.get('/health', async (c) => {
+  try {
+    const platforms = await c.env.DB.prepare('SELECT id, display_name FROM platforms WHERE is_active = 1 ORDER BY id')
+      .all<{ id: string; display_name: string }>();
+    const coverage = await c.env.DB.prepare(`
+      SELECT platform_id,
+        COUNT(*) AS listings,
+        SUM(enriched_at IS NOT NULL) AS page_read,
+        SUM(size_eu IS NOT NULL) AS size_known,
+        SUM(length_cm IS NOT NULL) AS length_known,
+        SUM(visual_checked_at IS NOT NULL) AS photo_checked,
+        SUM((is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short') AND is_black = 0) AS candidates
+      FROM products WHERE is_active = 1 AND is_sold = 0 GROUP BY platform_id
+    `).all<Record<string, number | string>>();
+    const lastJobs = await c.env.DB.prepare(`
+      SELECT platform_id, status, products_found, completed_at, substr(error_message, 1, 200) AS error
+      FROM scrape_jobs j
+      WHERE job_type = 'search' AND completed_at = (SELECT MAX(completed_at) FROM scrape_jobs k WHERE k.platform_id = j.platform_id AND k.job_type = 'search')
+    `).all<Record<string, unknown>>();
+
+    const byPlatform = await Promise.all(platforms.results.map(async platform => ({
+      id: platform.id,
+      name: platform.display_name,
+      governor: await platformStatus(c.env, platform.id).catch(() => null),
+      coverage: coverage.results.find(row => row.platform_id === platform.id) ?? null,
+      lastSearch: lastJobs.results.find(row => row.platform_id === platform.id) ?? null,
+    })));
+    return c.json({ data: { platforms: byPlatform, timestamp: new Date().toISOString() }, error: null });
+  } catch (error) {
+    console.error('Health error:', error);
+    return c.json({ data: null, error: 'Failed to fetch health' }, 500);
   }
 });
 

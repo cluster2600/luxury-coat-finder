@@ -9,8 +9,11 @@ import { platformsRoute } from './routes/platforms';
 import { scrapeRoute } from './routes/scrape';
 import { meRoute } from './routes/me';
 import { statsRoute } from './routes/stats';
+import { mcpRoute } from './routes/mcp';
 import { healthRoute } from './routes/health';
 import { rateLimit } from './utils/auth';
+import { servePhoto } from './services/photos';
+import { accessTokenFrom, verifyAccessJwt } from './utils/access';
 
 import type { Env } from './types';
 import queueConsumer, { scheduledScrape } from './queue-consumer';
@@ -39,6 +42,23 @@ app.route('/api/stats', statsRoute);
 
 app.all('/api/*', c => c.json({ data: null, error: 'Not found', path: c.req.path }, 404));
 
+// Remote MCP server for MCP clients (owner only).
+app.use('/mcp', rateLimit);
+app.route('/mcp', mcpRoute);
+
+// Sign-in: Cloudflare Access guards /auth/login; reaching it means the owner signed in.
+app.get('/auth/login', async (c) => {
+  const identity = await verifyAccessJwt(accessTokenFrom(c.req), c.env);
+  if (!identity) return c.text('Sign-in required (this page is protected by Cloudflare Access).', 401);
+  const next = c.req.query('next') || '/preferences';
+  // Only same-site paths, never "//other.host".
+  return c.redirect(/^\/(?!\/)/.test(next) ? next : '/preferences');
+});
+app.get('/auth/logout', c => c.redirect('/cdn-cgi/access/logout'));
+
+// Stored listing photos, resized on the fly (R2 + Images).
+app.get('/img/:id/:n', c => servePhoto(c.req.raw as any, c.env, c.executionCtx as any) as unknown as Response);
+
 // Everything else: static assets with SPA fallback (configured in wrangler.toml).
 // The asset response has immutable headers; copy it so secureHeaders can add its own.
 app.all('*', async (c) => {
@@ -57,3 +77,5 @@ export default {
   scheduled: scheduledScrape,
 };
 export type { Env } from './types';
+export { PlatformGovernor } from './governor';
+export { ScrapeRunWorkflow } from './workflows/scrape-run';
