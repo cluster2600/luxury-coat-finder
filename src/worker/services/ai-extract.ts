@@ -13,6 +13,9 @@ export interface AiListingFacts {
   sold: boolean | null;
   gender: 'men' | 'women' | 'unisex' | null;
   cut: 'short' | 'long' | null;
+  /** Asking price as written, e.g. "$1,020" or "1.295,00 €" (no shipping). */
+  price_text: string | null;
+  original_price_text: string | null;
 }
 
 const SCHEMA = {
@@ -35,8 +38,10 @@ const SCHEMA = {
     sold: { type: ['boolean', 'null'] },
     gender: { type: ['string', 'null'] },
     cut: { type: ['string', 'null'] },
+    price_text: { type: ['string', 'null'] },
+    original_price_text: { type: ['string', 'null'] },
   },
-  required: ['is_coat', 'garment_type', 'composition', 'color', 'size_eu', 'length_cm', 'condition', 'sold', 'gender', 'cut'],
+  required: ['is_coat', 'garment_type', 'composition', 'color', 'size_eu', 'length_cm', 'condition', 'sold', 'gender', 'cut', 'price_text', 'original_price_text'],
 };
 
 const SYSTEM_PROMPT = `You extract facts about ONE second-hand clothing listing from the text of its product page.
@@ -50,7 +55,9 @@ Only report what the page states about this item. Never guess. Use null when a f
 - condition: the condition label as written.
 - sold: true if the page says the item is sold, reserved, removed or unavailable.
 - gender: "men" or "women" if the page or category says who the garment is for (men's/women's section, menswear/womenswear), "unisex" if stated, else null.
-- cut: "short" for hip- or thigh-length styles (pea coat, car coat, bomber, puffer, cropped, duffle), "long" for below-the-knee, long-line or full-length coats, null if the page does not say.`;
+- cut: "short" for hip- or thigh-length styles (pea coat, car coat, bomber, puffer, cropped, duffle), "long" for below-the-knee, long-line or full-length coats, null if the page does not say.
+- price_text: this item's current asking price exactly as written on the page, with its currency symbol or code (e.g. "$1,020", "1.295,00 €"). Never shipping, tax, fees, offers, or prices of other/recommended items. null if not shown.
+- original_price_text: the crossed-out original price of this item if shown, else null.`;
 
 /**
  * Asks Workers AI to read a detail page. Returns null on any failure; callers
@@ -65,7 +72,7 @@ export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, p
         { role: 'user', content: `Listing title: ${title}\n\nPage text:\n${text}` },
       ],
       response_format: { type: 'json_schema', json_schema: SCHEMA },
-      max_tokens: 400,
+      max_tokens: 500,
       temperature: 0,
     });
     const raw = result?.response;
@@ -92,6 +99,8 @@ export async function extractListingFacts(env: Pick<Env, 'AI'>, title: string, p
       sold: typeof parsed.sold === 'boolean' ? parsed.sold : null,
       gender: ['men', 'women', 'unisex'].includes(parsed.gender) ? parsed.gender : null,
       cut: ['short', 'long'].includes(parsed.cut) ? parsed.cut : null,
+      price_text: typeof parsed.price_text === 'string' && /\d/.test(parsed.price_text) ? parsed.price_text.slice(0, 40) : null,
+      original_price_text: typeof parsed.original_price_text === 'string' && /\d/.test(parsed.original_price_text) ? parsed.original_price_text.slice(0, 40) : null,
     };
   } catch (error) {
     console.warn('AI extraction failed:', error);
