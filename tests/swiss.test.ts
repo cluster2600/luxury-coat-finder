@@ -68,4 +68,11 @@ describe('parseListingCard', () => {
     });
     expect(listing.description).toContain('70% Wolle 15% Cashmere');
   });
+
+  it('does not glue description numbers onto a tutti price', () => {
+    const html = '<div><a href="/de/vi/84058068"><img alt="Max Mara Mantel" src="https://c.tutti.ch/thumbnail/2.jpg"></a><h2><a href="/de/vi/84058068"><div>Max Mara Mantel</div></a></h2></div>';
+    const parse = (text: string) => parseListingCard({ html, text, attributes: [] }, platform('tutti', 'https://www.tutti.ch'))!.priceText;
+    expect(parse('3 Zürich, 8001, Heute 09:12 Max Mara Mantel Gr. 34 NP 1600 340.-')).toBe('CHF 340');
+    expect(parse('3 Zürich, 8001, Heute 09:12 Max Mara Mantel Kamelhaar 1\'200.-')).toBe("CHF 1'200");
+  });
 });

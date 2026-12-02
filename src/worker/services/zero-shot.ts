@@ -196,3 +196,36 @@ export async function fashionModelCheck(
   const [garment] = await classifyWithFashionModel(env, [uri], GARMENT_PROMPTS);
   return { length, garment };
 }
+
+/**
+ * A photo hides a listing only when "short" wins clearly. Below this, the first
+ * production run flagged doubtful ones (a Burberrys overcoat at 0.15).
+ */
+export const PHOTO_SHORT_MIN_MARGIN = 0.25;
+
+/**
+ * Pipeline step: length from the main photo for a candidate with no measured
+ * length. A "short" verdict hides the listing (cut = 'short'); on 32 measured
+ * listings it was never wrong (6/6), while mid and long are often confused, so
+ * the photo never marks a coat long. Throws on model errors so the queue retries.
+ */
+export async function applyPhotoLength(env: Pick<Env, 'DB' | 'FASHION_MODEL' | 'PHOTOS' | 'IMAGES'>, productId: string): Promise<'short' | 'mid' | 'long' | null> {
+  const row = await env.DB.prepare(`
+    SELECT id, stored_photos, image_urls, thumbnail_url FROM products
+    WHERE id = ? AND is_active = 1 AND is_sold = 0 AND length_cm IS NULL AND (cut IS NULL OR cut <> 'short')
+  `).bind(productId).first<{ id: string; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null }>();
+  if (!row) return null;
+
+  const result = await fashionModelCheck(env, row);
+  const now = new Date().toISOString();
+  const best = result?.length?.best as 'short' | 'mid' | 'long' | undefined;
+  const facts = result ? JSON.stringify({ length: result.length, garment: result.garment }) : null;
+  if (best === 'short' && (result?.length?.margin ?? 0) >= PHOTO_SHORT_MIN_MARGIN) {
+    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ?, cut = 'short' WHERE id = ?`)
+      .bind(facts, now, productId).run();
+  } else {
+    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ? WHERE id = ?`)
+      .bind(facts, now, productId).run();
+  }
+  return best ?? null;
+}
