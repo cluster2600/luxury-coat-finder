@@ -45,6 +45,10 @@ export interface Env {
   /** Optional ntfy-compatible alert webhook URL (secret `lcf_alert_webhook_url`). */
   ALERT_WEBHOOK_STORE?: SecretsStoreBinding;
 
+  // Cloudflare Access sign-in (vars in wrangler.toml; not secret)
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+
   // Plain secrets: fallback for local dev (.dev.vars) or `wrangler secret put`.
   ADMIN_TOKEN?: string;
   ALERT_WEBHOOK_URL?: string;

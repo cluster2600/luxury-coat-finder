@@ -3,6 +3,7 @@ import { CheckCircle2, KeyRound, Loader2, XCircle } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { useOwner } from '../hooks/useOwner';
 import { api, getToken, setToken } from '../utils/api';
+import { signInUrl } from '../components/layout/SignedOutNotice';
 import { cn } from '../utils/format';
 import type { UserPreferences } from '../types';
 
@@ -31,17 +32,18 @@ export const Preferences = () => {
     <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
       <h1 className="mb-2 font-serif text-3xl font-bold text-luxury-900">Preferences</h1>
       <p className="mb-8 text-luxury-500">
-        What counts as a match for alerts, and the access token that unlocks saving and alerts.
+        What counts as a match for alerts. Sign in to save coats and see alerts.
       </p>
-      <TokenCard />
+      <SignInCard />
       {owner.authenticated && <PreferencesForm />}
     </div>
   );
 };
 
-const TokenCard = () => {
+const SignInCard = () => {
   const owner = useOwner();
   const [value, setValue] = useState(() => getToken() ?? '');
+  const [showToken, setShowToken] = useState(() => Boolean(getToken()));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,10 +54,44 @@ const TokenCard = () => {
     <section className="mb-8 rounded-2xl border border-luxury-200 bg-white p-6">
       <h2 className="mb-1 flex items-center gap-2 font-serif text-xl text-luxury-900">
         <KeyRound className="h-5 w-5 text-luxury-500" />
-        Access token
+        Sign in
       </h2>
-      <p className="mb-4 text-sm text-luxury-500">
-        The token is set as a secret on the Worker. It is stored only in this browser.
+      <div className="mb-4 flex flex-wrap items-center gap-3 text-sm" role="status">
+        {owner.authenticated === null && (
+          <><Loader2 className="h-4 w-4 animate-spin text-luxury-400" /><span className="text-luxury-500">Checking…</span></>
+        )}
+        {owner.authenticated === true && (
+          <>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <span className="text-emerald-700">Signed in.</span>
+            {!owner.hasToken && (
+              <a href="/auth/logout" className="text-luxury-500 underline underline-offset-2 hover:text-gold-700">Sign out</a>
+            )}
+          </>
+        )}
+        {owner.authenticated === false && (
+          <>
+            <a
+              href={signInUrl('/preferences')}
+              className="rounded-lg bg-luxury-900 px-5 py-2.5 font-medium text-white hover:bg-luxury-950"
+            >
+              Sign in with Cloudflare
+            </a>
+            <span className="text-luxury-500">Uses your Cloudflare account login (Cloudflare Access).</span>
+          </>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={() => setShowToken(open => !open)}
+        className="text-xs text-luxury-500 underline underline-offset-2 hover:text-gold-700"
+      >
+        {showToken ? 'Hide owner token' : 'Use an owner token instead'}
+      </button>
+      {showToken && (
+      <>
+      <p className="mb-3 mt-3 text-sm text-luxury-500">
+        For scripts or a browser where you can't sign in. The token lives in the Cloudflare Secrets Store; here it is kept only in this browser.
       </p>
       <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row">
         <input
@@ -81,11 +117,7 @@ const TokenCard = () => {
           </Button>
         )}
       </form>
-      <p className="mt-3 flex items-center gap-2 text-sm" role="status">
-        {!owner.hasToken && <span className="text-luxury-500">No token stored. Search works without one.</span>}
-        {owner.hasToken && owner.authenticated === null && (
-          <><Loader2 className="h-4 w-4 animate-spin text-luxury-400" /><span className="text-luxury-500">Checking…</span></>
-        )}
+      <p className="mt-3 flex items-center gap-2 text-sm">
         {owner.hasToken && owner.authenticated === true && (
           <><CheckCircle2 className="h-4 w-4 text-emerald-600" /><span className="text-emerald-700">Token accepted.</span></>
         )}
@@ -93,6 +125,8 @@ const TokenCard = () => {
           <><XCircle className="h-4 w-4 text-red-600" /><span className="text-red-700">Token rejected.</span></>
         )}
       </p>
+      </>
+      )}
     </section>
   );
 };

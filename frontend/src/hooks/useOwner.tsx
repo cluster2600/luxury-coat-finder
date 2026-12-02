@@ -24,16 +24,14 @@ const OwnerContext = createContext<OwnerState | null>(null);
 
 export function OwnerProvider({ children }: { children: ReactNode }) {
   const [hasToken, setHasToken] = useState(() => Boolean(getToken()));
-  const [authenticated, setAuthenticated] = useState<boolean | null>(hasToken ? null : false);
+  // Signed in either through Cloudflare Access (cookie, sent automatically) or
+  // with a stored owner token, so always ask the server.
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [saved, setSaved] = useState<SavedProduct[]>([]);
   const [savedLoading, setSavedLoading] = useState(false);
   const [savedError, setSavedError] = useState<string | null>(null);
 
   const refreshSaved = useCallback(async () => {
-    if (!getToken()) {
-      setSaved([]);
-      return;
-    }
     setSavedLoading(true);
     const res = await api.getSavedProducts();
     if (res.status === 401) {
@@ -49,13 +47,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const recheck = useCallback(async () => {
-    const token = getToken();
-    setHasToken(Boolean(token));
-    if (!token) {
-      setAuthenticated(false);
-      setSaved([]);
-      return;
-    }
+    setHasToken(Boolean(getToken()));
     setAuthenticated(null);
     const res = await api.getMe();
     const ok = res.status === 200 && Boolean(res.data?.authenticated);

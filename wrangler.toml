@@ -8,6 +8,8 @@ compatibility_flags = ["nodejs_compat"]
 directory = "dist/frontend"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# Browser navigations to these paths must reach the Worker, not the SPA fallback.
+run_worker_first = ["/api/*", "/img/*", "/auth/*"]
 
 # D1 Database for product storage
 [[d1_databases]]
@@ -81,6 +83,9 @@ crons = ["0 */6 * * *"]  # Every 6 hours
 ENVIRONMENT = "production"
 LOG_LEVEL = "info"
 MAX_CONCURRENT_SCRAPERS = "3"
+# Cloudflare Access app "Luxury Coat Finder (owner)" protecting /auth/login
+ACCESS_TEAM_DOMAIN = "white-lab-6f76.cloudflareaccess.com"
+ACCESS_AUD = "c1815e6a6173fe82d3258eba47254abf4ca7537e954169851f8f602d85eebc19"
 
 # Secrets live in the account's Cloudflare Secrets Store (default_secrets_store).
 # Owner bearer token for /api/me and /api/scrape.

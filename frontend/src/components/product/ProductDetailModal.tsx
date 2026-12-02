@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { signInUrl } from '../layout/SignedOutNotice';
 import { ExternalLink, Heart, Package, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -159,9 +160,9 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                   {isSaved ? 'Saved' : 'Save'}
                 </Button>
               ) : (
-                <Link to="/preferences" className="self-center text-sm text-luxury-500 underline-offset-2 hover:underline">
-                  Enter your access token to save coats
-                </Link>
+                <a href={signInUrl()} className="self-center text-sm text-luxury-500 underline-offset-2 hover:underline">
+                  Sign in to save coats
+                </a>
               )}
             </div>
 
