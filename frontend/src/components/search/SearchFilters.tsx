@@ -50,6 +50,8 @@ const PLATFORMS = [
   { id: 'vestiaire', name: 'Vestiaire Collective' },
   { id: 'grailed', name: 'Grailed' },
   { id: 'vinted', name: 'Vinted' },
+  { id: 'ricardo', name: 'Ricardo (CH)' },
+  { id: 'tutti', name: 'tutti.ch (CH)' },
   { id: 'sanpetuna', name: 'Sanpetuna' },
 ];
 

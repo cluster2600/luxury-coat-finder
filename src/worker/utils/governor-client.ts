@@ -17,9 +17,9 @@ const stub = (env: Pick<Env, 'GOVERNOR'>, platform: string) => env.GOVERNOR.get(
  * Runs one browser visit to a platform inside its governor slot: waits for the
  * slot, runs `visit`, and reports ok / blocked / error back to the governor.
  */
-export async function withPlatformSlot<T>(env: Pick<Env, 'GOVERNOR'>, platform: string, visit: () => Promise<T>): Promise<T> {
+export async function withPlatformSlot<T>(env: Pick<Env, 'GOVERNOR'>, platform: string, visit: () => Promise<T>, maxWaitMs = 45_000): Promise<T> {
   const governor = stub(env, platform);
-  const slot = await governor.acquire(platform);
+  const slot = await governor.acquire(platform, maxWaitMs);
   if (!slot.ok) throw new PlatformPausedError(platform, slot.reason, slot.retryAfterMs);
   if (slot.waitMs > 0) await new Promise(resolve => setTimeout(resolve, slot.waitMs));
   try {

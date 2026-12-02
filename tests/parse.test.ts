@@ -100,6 +100,11 @@ describe('classifyCoat', () => {
     ['Calvin Klein Navy Wool Cashmere Sport Coat Blazer 42R', false],
     ['Brioni sportcoat', false],
     ['Jos A Bank Reserve Men', null],
+    ['Weste Gillet Gr 50 Kaschmir MAURIZIO BALDASSARI Navy', false],
+    ['Strickjacke aus Kaschmir', false],
+    ['Herren Sakko Kaschmir', false],
+    ['Herren Kaschmirmantel', true],
+    ['Lodenmantel Herren', true],
   ])('%s → %s', (title, expected) => {
     expect(classifyCoat(title)).toBe(expected);
   });
@@ -117,6 +122,10 @@ describe('sizes', () => {
     ['Coat 42', null],
     ['Size XL', '52'],
     ['XL / 52', '52'],
+    ['Herren Kaschmirmantel Grösse 52', '52'],
+    ['Loro Piana Kaschmir-Mantel Größe M', '48'],
+    ['Zara Man Herren Caban Gr. L', '50'],
+    ['NEU Herren Mantel 2x Gr 52 Kaschmir', '52'],
   ])('parseExplicitEuSize(%s) = %s', (text, expected) => {
     expect(parseExplicitEuSize(text)).toBe(expected);
   });
@@ -151,6 +160,9 @@ describe('detectGender', () => {
     ['Kiton overcoat', '', 'Kiton', null],
     ['beige savoy taylors guild pure cashmere coat men', '', null, 'men'],
     ['Burberry trench for women', '', null, 'women'],
+    ['Cacharel Herrenmantel aus Wolle und Kaschmir', '', null, 'men'],
+    ['Eleganter Damenmantel Kaschmir', '', null, 'women'],
+    ['Atelier Torino Herren-Kaschmirmantel', '', null, 'men'],
   ])('%s', (title, url, brand, expected) => {
     expect(detectGender(title, url, brand)).toBe(expected);
   });
