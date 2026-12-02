@@ -282,3 +282,8 @@ Listings not yet confirmed as coats are multiplied by 0.85.
 ## License
 
 MIT
+
+## Roadmap
+
+- [New sources: eBay and Japan](docs/new-sources.md): analysis of eBay's public tools, the Japan plan and current source status.
+- [Coat length from photos](docs/experiments/2026-12-02-zero-shot-length.md): the experiments behind the photo length check.
