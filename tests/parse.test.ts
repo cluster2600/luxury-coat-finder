@@ -15,6 +15,13 @@ import {
   sizeIncludes,
 } from '../src/worker/utils/parse';
 
+describe('parsePrice guard', () => {
+  it('rejects implausible prices (glued numbers)', () => {
+    expect(parsePrice('CHF 34001600')).toBeNull();
+    expect(parsePrice('$ 45,242')?.current).toBe(4524200);
+  });
+});
+
 describe('parsePrice', () => {
   it.each([
     ['€1,295', 129500, 'EUR'],

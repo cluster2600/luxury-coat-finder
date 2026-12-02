@@ -37,6 +37,8 @@ const CURRENCY_SYMBOLS: Array<[RegExp, string]> = [
  * Parses "€1,295", "1.295,00 €", "CHF 1'295.–", "$1,295.00", "1 295 €".
  * Returns integer cents in the listed currency, or null.
  */
+export const MAX_PLAUSIBLE_PRICE = 100_000;
+
 export function parsePrice(text: string): { current: number; currency: string } | null {
   if (!text) return null;
   const numberMatch = text.match(/\d[\d\s'’.,\u00a0\u202f]*/);
@@ -65,6 +67,9 @@ export function parsePrice(text: string): { current: number; currency: string } 
   }
 
   if (!Number.isFinite(amount) || amount <= 0) return null;
+  // No second-hand coat costs this much (the dearest vicuña seen: ~45,000).
+  // Beyond it the text glued other numbers onto the price; better no price.
+  if (amount > MAX_PLAUSIBLE_PRICE) return null;
   const currency = CURRENCY_SYMBOLS.find(([pattern]) => pattern.test(text))?.[1] ?? 'EUR';
   return { current: Math.round(amount * 100), currency };
 }
@@ -359,7 +364,7 @@ export function validLength(value: unknown): number | null {
 export function parseExplicitLength(text: string): number | null {
   if (!text) return null;
   const match = text.match(/(?:back\s*length|body\s*length|total\s*length|length|länge|gesamtlänge|longueur|lunghezza|largo)\s*[:.-]?\s*(?:approx\.?\s*|ca\.?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?|inches|inch|in\.?|")/i)
-    || text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long)\b/i);
+    || text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long|lang)\b/i);
   if (!match) return null;
   const value = Number(match[1].replace(',', '.'));
   const unit = match[2].toLowerCase();
