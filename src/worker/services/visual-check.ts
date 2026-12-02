@@ -1,5 +1,6 @@
 import type { Env } from '../types';
 import { detectColor } from '../utils/parse';
+import { runAi } from '../utils/ai';
 
 /** Multimodal model on Workers AI. Images must be sent as base64 data URIs. */
 export const VISION_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
@@ -96,11 +97,11 @@ function parseFacts(raw: unknown): VisualFacts | null {
  * Looks at up to two listing photos. Returns null when no photo could be
  * fetched or the model's answer is unusable; callers then keep text facts.
  */
-export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], title: string): Promise<VisualFacts | null> {
+export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], title: string, productId?: string): Promise<VisualFacts | null> {
   const images = (await Promise.all(imageUrls.slice(0, 2).map(fetchImageDataUri))).filter((uri): uri is string => Boolean(uri));
   if (images.length === 0) return null;
   try {
-    const result = await (env.AI as any).run(VISION_MODEL, {
+    const result = await runAi(env, VISION_MODEL, {
       messages: [{
         role: 'user',
         content: [
@@ -110,7 +111,7 @@ export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], tit
       }],
       max_tokens: 250,
       temperature: 0,
-    });
+    }, { kind: 'visual', productId });
     return parseFacts(result?.response);
   } catch (error) {
     console.warn('Visual check failed:', error);
@@ -141,7 +142,7 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB'>, productId: s
   if (photos.length === 0 && row.thumbnail_url) photos = [row.thumbnail_url];
 
   const now = new Date().toISOString();
-  const facts = photos.length > 0 ? await visualCheck(env, photos, row.title) : null;
+  const facts = photos.length > 0 ? await visualCheck(env, photos, row.title, row.id) : null;
   const updates: Record<string, unknown> = { visual_checked_at: now, visual_facts: facts ? JSON.stringify(facts) : null };
   if (cutFromVisual(facts) === 'short') updates.cut = 'short';
   if (!row.color_primary && facts?.color) {

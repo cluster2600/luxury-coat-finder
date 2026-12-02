@@ -26,6 +26,20 @@ bucket_name = "luxury-coat-images"
 binding = "CACHE"
 id = "363de346e5ae4340b5bc2193839b5ee4"
 
+# One Durable Object per platform: spaces browser visits, pauses after blocks
+[[durable_objects.bindings]]
+name = "GOVERNOR"
+class_name = "PlatformGovernor"
+
+[[migrations]]
+tag = "v1-governor"
+new_sqlite_classes = ["PlatformGovernor"]
+
+# Scraping events (Workers Analytics Engine)
+[[analytics_engine_datasets]]
+binding = "METRICS"
+dataset = "lcf_events"
+
 # Per-IP API rate limit (100 requests / 60 s), enforced at the edge
 [[ratelimits]]
 name = "API_RATE_LIMITER"

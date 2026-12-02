@@ -57,3 +57,4 @@ export default {
   scheduled: scheduledScrape,
 };
 export type { Env } from './types';
+export { PlatformGovernor } from './governor';

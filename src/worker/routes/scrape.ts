@@ -6,6 +6,7 @@ import { productIdFromUrl } from '../services/scraper';
 import { runMaintenance } from '../services/maintenance';
 import { requireOwner } from '../utils/auth';
 import { cutFromVisual, visualCheck } from '../services/visual-check';
+import { platformStatus, unblockPlatform } from '../utils/governor-client';
 
 export const scrapeRoute = new Hono<{ Bindings: Env }>();
 
@@ -146,6 +147,14 @@ scrapeRoute.post('/detail', zValidator('json', z.object({
     priority: 8,
   });
   return c.json({ data: { jobId, productId }, error: null }, 202);
+});
+
+// Lift a platform's pause after a block (e.g. after checking the site by hand).
+scrapeRoute.post('/platforms/:id/unblock', async (c) => {
+  const platformId = c.req.param('id');
+  if (!(await activePlatform(c.env, platformId))) return c.json({ data: null, error: 'Platform not found or inactive' }, 404);
+  await unblockPlatform(c.env, platformId);
+  return c.json({ data: await platformStatus(c.env, platformId), error: null });
 });
 
 // Dry-run the photo check on one listing (nothing is saved).

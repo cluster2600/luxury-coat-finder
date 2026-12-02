@@ -1,4 +1,5 @@
-import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit } from '@cloudflare/workers-types';
+import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset } from '@cloudflare/workers-types';
+import type { PlatformGovernor } from './governor';
 
 export interface Env {
   // Database
@@ -12,6 +13,12 @@ export interface Env {
 
   // Workers rate-limiting binding (per-IP API limit)
   API_RATE_LIMITER: RateLimit;
+
+  // One Durable Object per platform: visit spacing and pause after blocks
+  GOVERNOR: DurableObjectNamespace<PlatformGovernor>;
+
+  // Analytics Engine dataset for scraping events (optional: absent in tests)
+  METRICS?: AnalyticsEngineDataset;
 
   // Queues
   SCRAPE_QUEUE: Queue<ScrapeQueueMessage>;

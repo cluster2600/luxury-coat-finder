@@ -2,6 +2,7 @@ import type { Env, Preferences } from '../types';
 import { formatPrice } from '../utils/format';
 import { sizeIncludes } from '../utils/parse';
 import { readSecret } from '../utils/auth';
+import { track } from '../utils/metrics';
 import { getPreferences, OWNER_ID } from './preferences';
 
 export type AlertKind = 'new_match' | 'price_drop' | 'sold';
@@ -57,7 +58,7 @@ export function matchesPreferences(row: ProductRow, prefs: Preferences): boolean
  * configured. Returns true when a new alert was created.
  */
 export async function createAlert(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE'>,
+  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
   kind: AlertKind,
   row: Pick<ProductRow, 'id' | 'title' | 'url'>,
   message: string,
@@ -70,6 +71,7 @@ export async function createAlert(
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).bind(id, OWNER_ID, kind, row.id, message, dedupeKey, new Date().toISOString()).run();
   if (!result.meta.changes) return false;
+  track(env, 'alert', row.id.split(':')[0], { productId: row.id, note: kind });
 
   const webhookUrl = notify ? await readSecret(env.ALERT_WEBHOOK_STORE, env.ALERT_WEBHOOK_URL) : undefined;
   if (webhookUrl) {
@@ -98,7 +100,7 @@ export async function createAlert(
 
 /** Called after a product's detail page has been read. */
 export async function evaluateProductAlerts(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE'>,
+  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
   productId: string,
   previousPriceChfCents: number | null,
   wasSold: boolean,

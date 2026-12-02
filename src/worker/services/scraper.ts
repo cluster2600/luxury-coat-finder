@@ -22,6 +22,10 @@ import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
+import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
+import { track } from '../utils/metrics';
+
+export { BlockedError };
 
 interface ScrapedProduct {
   externalId: string;
@@ -139,9 +143,15 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
       const url = buildSearchUrl(platform, searchQuery, pageNumber);
       try {
-        const cards = await scrapeCards(env, url, selector.productCard);
+        const cards = await withPlatformSlot(env, platformId, () => scrapeCards(env, url, selector.productCard));
+        track(env, cards.length ? 'search_page' : 'search_empty', platformId, { value: cards.length, note: searchQuery });
         if (cards.length === 0) {
-          const fallback = await extractListingsWithAi(env, url, platform);
+          // The AI fallback is a second visit; it also tells a block page apart from an empty result.
+          const fallback = await withPlatformSlot(env, platformId, async () => {
+            const result = await extractListingsWithAi(env, url, platform);
+            if (result.products.length === 0 && BLOCK_PATTERN.test(result.diagnostic)) throw new BlockedError(result.diagnostic);
+            return result;
+          });
           products.push(...fallback.products);
           if (fallback.products.length === 0) {
             errors.push(`Page ${pageNumber}: no listings found (${fallback.diagnostic})`);
@@ -509,6 +519,7 @@ async function recordPrice(env: Env, productId: string, cents: number | null, cu
     .bind(productId)
     .first<{ price_cents: number; currency: string }>();
   if (last && last.price_cents === cents && last.currency === currency) return;
+  if (last) track(env, 'price_change', productId.split(':')[0], { productId, value: cents - last.price_cents, note: currency });
   await env.DB.prepare('INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at) VALUES (?, ?, ?, ?, ?)')
     .bind(crypto.randomUUID(), productId, cents, currency, new Date().toISOString())
     .run();
@@ -601,12 +612,19 @@ async function saveProduct(
     }
   }
 
-  const columns = Object.keys(row);
-  const assignments = columns.filter(key => key !== 'id').map(key => `${key} = excluded.${key}`).join(', ');
-  await env.DB.prepare(
-    `INSERT INTO products (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})
-     ON CONFLICT(id) DO UPDATE SET ${assignments}`,
-  ).bind(...Object.values(row)).run();
+  if (existing) {
+    // A plain UPDATE: an upsert would fail SQLite's NOT NULL check on the insert
+    // half when detail-page facts (title…) are deliberately left out above.
+    const updates = Object.keys(row).filter(key => key !== 'id');
+    await env.DB.prepare(`UPDATE products SET ${updates.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
+      .bind(...updates.map(key => row[key]), id)
+      .run();
+  } else {
+    const columns = Object.keys(row);
+    await env.DB.prepare(`INSERT INTO products (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+      .bind(...Object.values(row))
+      .run();
+  }
 
   await recordPrice(env, id, currentCents, currency);
   return existing ? 'updated' : 'new';
@@ -652,9 +670,6 @@ interface DetailPage {
   html: string;
 }
 
-/** The platform served a rate-limit / bot-check page instead of the listing. */
-export class BlockedError extends Error {}
-
 const BLOCK_PATTERN = /you are rate limited|too many requests|access denied|verify (?:that )?you are (?:a )?human|are you a robot|captcha|just a moment\.\.\.|unusual traffic|request blocked|attention required/i;
 
 /** Short pages that look like a block notice are never treated as listing content. */
@@ -671,10 +686,6 @@ export function isRemovedPage(h1: string, text: string): boolean {
   const head = text.replace(/\s+/g, ' ').trim().slice(0, 400);
   return text.length < 4000 && /\b(?:page not found|404 error|this page (?:doesn'?t|does not) exist)\b/i.test(head);
 }
-
-/** After a block, leave the platform alone for this long. */
-const BLOCK_BACKOFF_SECONDS = 2 * 3600;
-const blockKey = (platformId: string) => `blocked:${platformId}`;
 
 async function fetchDetailPage(env: Env, url: string): Promise<DetailPage> {
   const response = await env.BROWSER.quickAction('scrape', {
@@ -736,21 +747,21 @@ export async function enrichProduct(
   if (!product) return;
   const now = new Date().toISOString();
 
-  // A platform that blocked us recently is skipped; the listing stays
-  // un-enriched and maintenance queues it again later.
-  if (await env.CACHE.get(blockKey(product.platform_id))) {
-    if (options.throwOnFailure) throw new BlockedError(`${product.platform_id} is rate limiting us; try again later`);
-    return;
-  }
-
+  // Every visit goes through the platform's governor (spacing + pause after a
+  // block). A paused or blocked platform leaves the listing un-enriched; the
+  // next maintenance run queues it again.
   let page: DetailPage;
   try {
-    page = await fetchDetailPage(env, product.url);
+    page = await withPlatformSlot(env, product.platform_id, () => fetchDetailPage(env, product.url));
+    track(env, 'page_read', product.platform_id, { productId });
   } catch (error) {
-    if (error instanceof BlockedError) {
-      await env.CACHE.put(blockKey(product.platform_id), now, { expirationTtl: BLOCK_BACKOFF_SECONDS });
+    if (error instanceof PlatformPausedError) {
+      track(env, 'page_skipped', product.platform_id, { productId, note: error.reason });
+    } else if (error instanceof BlockedError) {
+      track(env, 'blocked', product.platform_id, { productId, note: error.message });
       console.warn(`Blocked by ${product.platform_id} on ${productId}: ${error.message}`);
     } else {
+      track(env, 'page_error', product.platform_id, { productId, note: errorMessage(error) });
       // Mark as attempted so a broken page is not re-queued every run.
       await env.DB.prepare('UPDATE products SET enriched_at = ? WHERE id = ?').bind(now, productId).run();
       console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
@@ -766,6 +777,7 @@ export async function enrichProduct(
 
   // A deleted listing shows a 404 page: mark it gone, keep its facts and title.
   if (isRemovedPage(h1, text)) {
+    track(env, 'removed', product.platform_id, { productId });
     await env.DB.prepare('UPDATE products SET is_active = 0, is_sold = 1, enriched_at = ?, scraped_at = ? WHERE id = ?')
       .bind(now, now, productId)
       .run();
@@ -776,7 +788,7 @@ export async function enrichProduct(
   // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
   const heading = h1 && !/^(?:(?:men'?s|women'?s)\s+)?(?:coats?|jackets?|outerwear|clothing)(?:\s+for\s+(?:men|women))?$/i.test(h1) ? h1 : '';
   const title = heading || product.title;
-  const facts = await extractListingFacts(env, title, text);
+  const facts = await extractListingFacts(env, title, text, productId);
 
   const updates: Record<string, unknown> = { scraped_at: now, enriched_at: now };
 
@@ -897,11 +909,15 @@ export async function enrichProduct(
     && !merged<number>('is_black', product.is_black);
   if (stillCandidate) {
     const photoUrls = images.length > 0 ? images : storedImages(product);
-    const visual = photoUrls.length > 0 ? await visualCheck(env, photoUrls, String(updates.title ?? product.title)) : null;
+    const visual = photoUrls.length > 0 ? await visualCheck(env, photoUrls, String(updates.title ?? product.title), productId) : null;
     if (visual) {
       updates.visual_facts = JSON.stringify(visual);
       updates.visual_checked_at = now;
-      if (cutFromVisual(visual) === 'short') updates.cut = 'short';
+      track(env, 'visual_check', platformId, { productId, note: visual.length_class ?? '' });
+      if (cutFromVisual(visual) === 'short') {
+        updates.cut = 'short';
+        track(env, 'visual_short', platformId, { productId, note: visual.garment_type ?? '' });
+      }
       if (!merged<string | null>('color_primary', product.color_primary) && visual.color) {
         const colour = detectColor(visual.color);
         updates.color_primary = colour.primary ?? visual.color;
