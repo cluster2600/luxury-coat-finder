@@ -77,7 +77,8 @@ export async function runMaintenance(
       is_coat: coat === null ? null : coat ? 1 : 0,
       // Older parsers read sizes from bare numbers; keep only explicit ones.
       size_eu: parseExplicitEuSize(row.title) ?? (row.size_eu && /^\d{2}(-\d{2})?$/.test(row.size_eu) ? row.size_eu : null),
-      length_cm: parseExplicitLength(row.title) ?? row.length_cm,
+      // Card descriptions (ricardo, tutti) often state the length.
+      length_cm: parseExplicitLength(text) ?? row.length_cm,
     };
     for (const key of MATERIAL_KEYS) values[`material_${key}_pct`] = materials[key] ?? 0;
     const keys = Object.keys(values);

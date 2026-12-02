@@ -690,7 +690,8 @@ async function saveProduct(
   const originalCents = originalPrice?.current ?? currentCents;
   const images = product.images.filter(Boolean);
   const sizeEu = parseSizeField(product.sizeField) ?? parseExplicitEuSize(product.title);
-  const length = parseExplicitLength(product.title);
+  // Card descriptions (ricardo, tutti) often state the length.
+  const length = parseExplicitLength(text);
   const brand = normaliseBrand(product.brand);
   // A listing found in a men's-only search section is menswear unless it says otherwise.
   const gender = detectGender(product.title, product.url, brand) ?? scopedGender;
