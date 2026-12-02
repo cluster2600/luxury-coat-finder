@@ -102,7 +102,7 @@ export interface ZeroShotResult {
   garmentScores: Record<string, number>;
 }
 
-async function imageDataUri(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, storedPhotos: string | null, sourceUrls: string[]): Promise<string | null> {
+export async function imageDataUri(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, storedPhotos: string | null, sourceUrls: string[]): Promise<string | null> {
   const stored = parseStoredPhotos(storedPhotos);
   if (stored.length > 0) {
     const [uri] = await storedPhotoDataUris(env, stored, 1).catch(() => []);
@@ -153,4 +153,47 @@ export async function zeroShotCheck(
     garment: rankedGarment[0][0],
     garmentScores,
   };
+}
+
+
+// ---------------------------------------------------------------------------
+// Option B: Marqo FashionSigLIP in a Cloudflare Container (src/worker/fashion-model.ts)
+// ---------------------------------------------------------------------------
+
+interface ContainerClassification {
+  scores: Record<string, number>;
+  cosines: Record<string, number>;
+  best: string;
+  margin: number;
+}
+
+async function classifyWithFashionModel(env: Pick<Env, 'FASHION_MODEL'>, images: string[], classes: Record<string, string[]>): Promise<ContainerClassification[]> {
+  const stub = env.FASHION_MODEL.get(env.FASHION_MODEL.idFromName('default'));
+  const response = await stub.fetch('http://fashion-model/classify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ images, classes }),
+  });
+  if (!response.ok) throw new Error(`Fashion model HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const body = await response.json() as { results: ContainerClassification[] };
+  return body.results;
+}
+
+/** Same question as zeroShotCheck, answered by the fashion-trained model. */
+export async function fashionModelCheck(
+  env: Pick<Env, 'FASHION_MODEL' | 'PHOTOS' | 'IMAGES'>,
+  listing: { id: string; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null },
+) {
+  let sources: string[] = [];
+  try {
+    sources = JSON.parse(listing.image_urls || '[]');
+  } catch {
+    sources = [];
+  }
+  if (sources.length === 0 && listing.thumbnail_url) sources = [listing.thumbnail_url];
+  const uri = await imageDataUri(env, listing.stored_photos, sources);
+  if (!uri) return null;
+  const [length] = await classifyWithFashionModel(env, [uri], LENGTH_PROMPTS);
+  const [garment] = await classifyWithFashionModel(env, [uri], GARMENT_PROMPTS);
+  return { length, garment };
 }

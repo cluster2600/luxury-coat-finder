@@ -1,5 +1,6 @@
 import type { D1Database, R2Bucket, KVNamespace, Queue, BrowserRun, Ai, Fetcher, RateLimit, DurableObjectNamespace, AnalyticsEngineDataset, ImagesBinding, Workflow, VectorizeIndex } from '@cloudflare/workers-types';
 import type { PlatformGovernor } from './governor';
+import type { FashionModel } from './fashion-model';
 
 export interface Env {
   // Database
@@ -20,6 +21,9 @@ export interface Env {
 
   // Listing embeddings (Vectorize index lcf-listings, bge-m3, 1024 dims)
   VECTORIZE: VectorizeIndex;
+
+  // Marqo FashionSigLIP container (experiment)
+  FASHION_MODEL: DurableObjectNamespace<FashionModel>;
 
   // Durable scraping runs (Workflows)
   SCRAPE_RUN: Workflow<import('./workflows/scrape-run').ScrapeRunParams>;
