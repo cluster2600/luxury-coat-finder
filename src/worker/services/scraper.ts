@@ -24,6 +24,7 @@ import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
 import { applyLabelCheck } from './labels';
+import { applyStyleCheck } from './style';
 import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
 import { indexListings } from './semantic';
@@ -114,6 +115,10 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
   }
   if (message.kind === 'visual' && message.productId) {
     await applyVisualCheck(env, message.productId);
+    return;
+  }
+  if (message.kind === 'style' && message.productId) {
+    await applyStyleCheck(env, message.productId);
     return;
   }
   if (message.kind === 'label' && message.productId) {

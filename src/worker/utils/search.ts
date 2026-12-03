@@ -57,6 +57,14 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
     conditions.push(`(${parts.join(' OR ')})`);
   }
 
+  // Coat styles: closures are alternatives (double OR single), the belt is an
+  // extra requirement (double + belted = belted double-breasted coats).
+  // Listings of unknown style are hidden once a style is asked for.
+  const styles = filters.styles ?? [];
+  const closures = (['double', 'single'] as const).filter(c => styles.includes(`${c}_breasted`));
+  if (closures.length) conditions.push(`closure IN (${closures.map(c => `'${c}'`).join(', ')})`);
+  if (styles.includes('belted')) conditions.push('belted = 1');
+
   // Black is excluded by default; pass excludedColors=none to include everything.
   const excluded = filters.excludedColors?.length ? filters.excludedColors : ['black'];
   for (const color of excluded.map(value => value.toLowerCase())) {

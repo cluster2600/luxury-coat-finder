@@ -46,6 +46,7 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
     preferredConditions: csv(searchParams.get('conditions')),
     shipsToCountry: searchParams.get('shipsTo') || null,
     platforms: csv(searchParams.get('platforms')),
+    styles: csv(searchParams.get('styles')),
     strict: ['1', 'true'].includes(searchParams.get('strict') || ''),
     sortBy: (searchParams.get('sortBy') as SortBy) || DEFAULT_FILTERS.sortBy,
     sortOrder: searchParams.get('sortOrder') === 'asc' ? 'asc' : 'desc',
@@ -136,6 +137,7 @@ export const Search = () => {
     (filters.preferredBrands?.length ?? 0) +
     (filters.preferredConditions?.length ?? 0) +
     (filters.platforms?.length ?? 0) +
+    (filters.styles?.length ?? 0) +
     (filters.strict ? 1 : 0) +
     (filters.maxPriceCents ? 1 : 0);
 

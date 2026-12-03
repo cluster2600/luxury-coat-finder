@@ -29,6 +29,8 @@ export interface SearchFilters {
   preferredConditions: string[];
   shipsToCountry: string | null;
   platforms: string[];
+  /** Coat styles: double_breasted, single_breasted, belted. */
+  styles: string[];
   /** Hide listings whose size or length is unknown. */
   strict: boolean;
   sortBy: SortBy;

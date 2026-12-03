@@ -231,6 +231,8 @@ export interface SearchFilters {
   gender?: 'men' | 'any';
   /** Show short styles (pea coats, bombers, puffers…); hidden by default. */
   includeShort?: boolean;
+  /** Coat styles, any of: double_breasted, single_breasted, belted. */
+  styles?: string[];
   /** Internal: product id -> similarity for the text query (from Vectorize). */
   semanticIds?: Map<string, number>;
   sortBy?: string;
@@ -263,7 +265,7 @@ export interface ScrapeQueueMessage {
    * 'detail': user-submitted product URL (has a scrape_jobs row).
    * 'enrich': re-read one known product's detail page (no scrape_jobs row).
    */
-  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed' | 'length' | 'label';
+  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed' | 'length' | 'label' | 'style';
   /** For 'embed': a batch of listings to (re)index. */
   productIds?: string[];
   productId?: string;

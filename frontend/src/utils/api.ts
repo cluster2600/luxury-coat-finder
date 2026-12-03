@@ -231,6 +231,7 @@ export function buildSearchUrl(filters: SearchFilters): string {
   if (filters.preferredConditions.length > 0) params.set('conditions', filters.preferredConditions.join(','));
   if (filters.shipsToCountry) params.set('shipsTo', filters.shipsToCountry);
   if (filters.platforms.length > 0) params.set('platforms', filters.platforms.join(','));
+  if (filters.styles?.length) params.set('styles', filters.styles.join(','));
   if (filters.strict) params.set('strict', '1');
   if (filters.sortBy !== 'relevance') params.set('sortBy', filters.sortBy);
   if (filters.sortOrder !== 'desc') params.set('sortOrder', filters.sortOrder);

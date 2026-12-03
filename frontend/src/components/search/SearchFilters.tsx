@@ -57,10 +57,17 @@ const PLATFORMS = [
 
 const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
 
-type TabKey = 'materials' | 'size' | 'color' | 'price' | 'condition' | 'platforms';
+const STYLES = [
+  { value: 'double_breasted', label: 'Double-breasted', hint: 'Two rows of buttons' },
+  { value: 'single_breasted', label: 'Single-breasted', hint: 'One row, or a hidden fly front' },
+  { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
+];
+
+type TabKey = 'materials' | 'style' | 'size' | 'color' | 'price' | 'condition' | 'platforms';
 
 const TABS: { key: TabKey; label: string; icon: typeof Sparkles }[] = [
   { key: 'materials', label: 'Materials', icon: Sparkles },
+  { key: 'style', label: 'Style', icon: Tag },
   { key: 'size', label: 'Size', icon: Ruler },
   { key: 'color', label: 'Color', icon: Palette },
   { key: 'price', label: 'Price', icon: DollarSign },
@@ -86,6 +93,7 @@ export const SearchFilters = ({
   const excludedColors = filters.excludedColors ?? [];
   const conditions = filters.preferredConditions ?? [];
   const platforms = filters.platforms ?? [];
+  const styles = filters.styles ?? [];
 
   const clearAll = () => {
     onFiltersChange({
@@ -98,6 +106,7 @@ export const SearchFilters = ({
       preferredConditions: [],
       shipsToCountry: null,
       platforms: [],
+      styles: [],
       strict: false,
       sortBy: 'relevance',
       sortOrder: 'desc',
@@ -109,6 +118,8 @@ export const SearchFilters = ({
     switch (key) {
       case 'materials':
         return materials.length;
+      case 'style':
+        return styles.length;
       case 'size':
         return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0) + (filters.strict ? 1 : 0);
       case 'color':
@@ -174,6 +185,33 @@ export const SearchFilters = ({
                   >
                     <span className="text-lg leading-none">{material.icon}</span>
                     <span className="font-medium">{material.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        )}
+
+        {activeTab === 'style' && (
+          <Section title="Style" description="Read from the listing text, or from the photos when the text doesn't say. Coats of unknown style are hidden while a style is selected.">
+            <div className="grid gap-2">
+              {STYLES.map(style => {
+                const checked = styles.includes(style.value);
+                return (
+                  <button
+                    key={style.value}
+                    type="button"
+                    onClick={() => onFiltersChange({ styles: toggleValue(styles, style.value), page: 1 })}
+                    className={cn(
+                      'flex flex-col items-start rounded-xl border px-3 py-2.5 text-left text-sm transition-colors',
+                      checked
+                        ? 'border-luxury-800 bg-luxury-50 text-luxury-950'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={checked}
+                  >
+                    <span className="font-medium">{style.label}</span>
+                    <span className="text-xs text-luxury-500">{style.hint}</span>
                   </button>
                 );
               })}

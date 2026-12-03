@@ -15,6 +15,7 @@ export const DEFAULT_FILTERS: SearchFilters = {
   preferredConditions: [],
   shipsToCountry: null,
   platforms: [],
+  styles: [],
   strict: false,
   sortBy: 'relevance',
   sortOrder: 'desc',
@@ -183,7 +184,8 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     (filters.preferredConditions?.length ?? 0) > 0 ||
     filters.shipsToCountry !== null ||
     filters.strict ||
-    (filters.platforms?.length ?? 0) > 0;
+    (filters.platforms?.length ?? 0) > 0 ||
+    (filters.styles?.length ?? 0) > 0;
 
   return {
     filters,
