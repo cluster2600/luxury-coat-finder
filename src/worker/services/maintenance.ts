@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -21,6 +21,8 @@ export interface MaintenanceSummary {
   queuedPhotos: number;
   queuedEmbeds: number;
   queuedLength: number;
+  queuedLabels: number;
+  womenBrandFixed: number;
 }
 
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -33,10 +35,10 @@ const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
  */
 export async function runMaintenance(
   env: Env,
-  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number } = {},
+  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0 };
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 100 } = options;
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -170,6 +172,37 @@ export async function runMaintenance(
     })));
   }
   summary.queuedLength = lengthChecks.results.length;
+
+  // 5c''. Women-only brands (Max Mara…) are womenswear whatever the seller wrote.
+  const brands = await env.DB.prepare(`
+    SELECT DISTINCT brand FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND brand IS NOT NULL AND (gender IS NULL OR gender <> 'women')
+  `).all<{ brand: string }>();
+  const womenBrands = brands.results.map(row => row.brand).filter(isWomenOnlyBrand);
+  if (womenBrands.length) {
+    const results = await env.DB.batch(womenBrands.map(brand =>
+      env.DB.prepare(`UPDATE products SET gender = 'women' WHERE brand = ? AND (gender IS NULL OR gender <> 'women')`).bind(brand)));
+    summary.womenBrandFixed = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
+  }
+
+  // 5c'''. Read the labels in the photos of enriched candidates (composition,
+  // size, brand) and correct the seller's text. Up to 3 vision calls each.
+  const labelChecks = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE label_checked_at IS NULL AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
+      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
+    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+      last_seen_at DESC
+    LIMIT ?
+  `).bind(labelLimit).all<{ id: string }>();
+  for (let i = 0; i < labelChecks.results.length; i += 100) {
+    await env.SCRAPE_QUEUE.sendBatch(labelChecks.results.slice(i, i + 100).map((row, index) => ({
+      delaySeconds: Math.min((i + index) * 4, 43_200),
+      body: { kind: 'label' as const, productId: row.id, jobId: `label_${row.id}`, platformId: row.id.split(':')[0], searchQuery: '' },
+    })));
+  }
+  summary.queuedLabels = labelChecks.results.length;
 
   // 5d. Store photos in R2 for current candidates that don't have them yet
   const photos = await env.DB.prepare(`

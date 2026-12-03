@@ -1,3 +1,4 @@
+import { applyLabelCheck } from '../services/labels';
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -176,6 +177,15 @@ scrapeRoute.post('/platforms/:id/unblock', async (c) => {
   if (!(await activePlatform(c.env, platformId))) return c.json({ data: null, error: 'Platform not found or inactive' }, 404);
   await unblockPlatform(c.env, platformId);
   return c.json({ data: await platformStatus(c.env, platformId), error: null });
+});
+
+// Reads one listing's labels now and applies the corrections (normally queued by maintenance).
+scrapeRoute.post('/label-check/:id', async (c) => {
+  const id = c.req.param('id');
+  const started = Date.now();
+  const corrections = await applyLabelCheck(c.env, id);
+  const row = await c.env.DB.prepare('SELECT label_facts FROM products WHERE id = ?').bind(id).first<{ label_facts: string | null }>();
+  return c.json({ data: { id, facts: row?.label_facts ? JSON.parse(row.label_facts) : null, corrections, ms: Date.now() - started }, error: null });
 });
 
 // Experiment B: the same question answered by Marqo FashionSigLIP in a Container (nothing is saved).
