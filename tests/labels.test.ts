@@ -45,12 +45,14 @@ describe('parseLabelAnswer', () => {
   });
 });
 
-describe('plausibleVicuna', () => {
-  it('rejects unmentioned vicuña on a cheap listing', async () => {
-    const { plausibleVicuna } = await import('../src/worker/services/labels');
-    expect(plausibleVicuna({ vicuna: 100 }, { material_vicuna_pct: 0, price_chf_cents: 12_000 })).toBe(false);
-    expect(plausibleVicuna({ vicuna: 100 }, { material_vicuna_pct: 0, price_chf_cents: 1_090_000 })).toBe(true);
-    expect(plausibleVicuna({ vicuna: 100 }, { material_vicuna_pct: -1, price_chf_cents: 12_000 })).toBe(true);
-    expect(plausibleVicuna({ cashmere: 100 }, { material_vicuna_pct: 0, price_chf_cents: 12_000 })).toBe(true);
+describe('hidden vicuña', () => {
+  it('flags vicuña the seller never mentioned, at any price', async () => {
+    const { isHiddenVicuna, vicunaFromLabel } = await import('../src/worker/services/labels');
+    expect(isHiddenVicuna({ vicuna: 100 }, { material_vicuna_pct: 0 })).toBe(true);
+    expect(isHiddenVicuna({ vicuna: 100 }, { material_vicuna_pct: -1 })).toBe(false);
+    expect(isHiddenVicuna({ wool: 100 }, { material_vicuna_pct: 0 })).toBe(false);
+    expect(vicunaFromLabel('Pure Vicuña')).toEqual({ vicuna: 100 });
+    expect(vicunaFromLabel('Tessuto Vigogna Piacenza')?.vicuna).toBeLessThan(0);
+    expect(vicunaFromLabel('100% wool')).toBeNull();
   });
 });

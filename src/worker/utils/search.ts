@@ -64,6 +64,8 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   const closures = (['double', 'single'] as const).filter(c => styles.includes(`${c}_breasted`));
   if (closures.length) conditions.push(`closure IN (${closures.map(c => `'${c}'`).join(', ')})`);
   if (styles.includes('belted')) conditions.push('belted = 1');
+  // Vicuña found on a label the seller never mentioned.
+  if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
 
   // Black is excluded by default; pass excludedColors=none to include everything.
   const excluded = filters.excludedColors?.length ? filters.excludedColors : ['black'];

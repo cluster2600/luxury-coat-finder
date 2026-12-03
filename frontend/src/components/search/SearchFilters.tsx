@@ -61,6 +61,7 @@ const STYLES = [
   { value: 'double_breasted', label: 'Double-breasted', hint: 'Two rows of buttons' },
   { value: 'single_breasted', label: 'Single-breasted', hint: 'One row, or a hidden fly front' },
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
+  { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
 ];
 
 type TabKey = 'materials' | 'style' | 'size' | 'color' | 'price' | 'condition' | 'platforms';

@@ -26,6 +26,13 @@ export const PLATFORM_QUERIES: Record<string, string[]> = {
 export const VICUNA_QUERIES = ['vicuna', 'vicuna overcoat', 'loro piana vicuna', 'kiton vicuna', 'zegna vicuna', 'brioni vicuna', 'cesare attolini vicuna'];
 
 /**
+ * Hidden vicuña: sellers who don't know what they have list it as a plain
+ * wool or vintage coat. These searches bring such coats in so their labels
+ * get read; the label check then flags the vicuña.
+ */
+export const HIDDEN_VICUNA_QUERIES = ['vintage wool overcoat', 'bespoke overcoat', 'tailor made overcoat', 'vintage camel overcoat', 'vintage brown overcoat'];
+
+/**
  * Searches run inside each platform's men's (coat) section. No size in the
  * query: platforms match "52" as text and drop listings that state the size
  * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
@@ -38,10 +45,14 @@ export const SCHEDULED_QUERIES = [
   'vicuna coat',
   'long cashmere coat',
   ...VICUNA_QUERIES,
+  ...HIDDEN_VICUNA_QUERIES,
 ];
 
-// Vinted sellers write in their own language; vicuña is searched in each.
-PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'vigogne', 'vikunja', 'vigogna'];
+// Vinted sellers write in their own language; vicuña is searched in each,
+// and so are the plain wool coats a hidden vicuña would be sold as.
+PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'vigogne', 'vikunja', 'vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
+PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
+PLATFORM_QUERIES.tutti.push('wollmantel herren vintage', 'manteau laine homme');
 
 export interface SearchStepResult {
   platform: string;
