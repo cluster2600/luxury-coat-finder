@@ -55,6 +55,7 @@ const searchSchema = z.object({
   strict: z.preprocess(val => val === true || val === 'true' || val === '1', z.boolean()).optional(),
   gender: z.enum(['men', 'any']).optional(),
   includeShort: z.preprocess(val => val === true || val === 'true' || val === '1', z.boolean()).optional(),
+  styles: csvArray(),
   sortBy: z.enum(['relevance', 'price_asc', 'price_desc', 'newest', 'oldest', 'discount', 'length_desc', 'material_score']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: intWithDefault(1),

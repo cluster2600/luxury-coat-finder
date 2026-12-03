@@ -3,6 +3,7 @@ import { classifyCoat, cutFromLength, detectCut, detectGender, detectColor, extr
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
+import { styleFromText } from './style';
 
 /** Listings not seen in a search for this long are treated as gone. */
 const EXPIRE_AFTER_DAYS = 21;
@@ -23,6 +24,8 @@ export interface MaintenanceSummary {
   queuedLength: number;
   queuedLabels: number;
   womenBrandFixed: number;
+  styleFromText: number;
+  queuedStyle: number;
 }
 
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -35,10 +38,10 @@ const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
  */
 export async function runMaintenance(
   env: Env,
-  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number } = {},
+  options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 100 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0 };
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 100, styleLimit = 300 } = options;
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -184,6 +187,36 @@ export async function runMaintenance(
       env.DB.prepare(`UPDATE products SET gender = 'women' WHERE brand = ? AND (gender IS NULL OR gender <> 'women')`).bind(brand)));
     summary.womenBrandFixed = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
   }
+
+  // 5c''''. Coat style from the text (cheap, all live rows), then from the photos
+  // for candidates whose text doesn't give the closure.
+  const styleRows = await env.DB.prepare(`
+    SELECT id, title, description, closure, belted FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (closure IS NULL OR belted IS NULL)
+  `).all<{ id: string; title: string; description: string | null; closure: string | null; belted: number | null }>();
+  const styleUpdates = styleFromText(styleRows.results);
+  for (let i = 0; i < styleUpdates.length; i += 50) {
+    await env.DB.batch(styleUpdates.slice(i, i + 50).map(u =>
+      env.DB.prepare(`UPDATE products SET closure = ?, belted = ?, style_source = COALESCE(style_source, 'text') WHERE id = ?`).bind(u.closure, u.belted, u.id)));
+  }
+  summary.styleFromText = styleUpdates.length;
+
+  const styleChecks = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE style_checked_at IS NULL AND (closure IS NULL OR belted IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
+      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 1
+    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+      last_seen_at DESC
+    LIMIT ?
+  `).bind(styleLimit).all<{ id: string }>();
+  for (let i = 0; i < styleChecks.results.length; i += 100) {
+    await env.SCRAPE_QUEUE.sendBatch(styleChecks.results.slice(i, i + 100).map((row, index) => ({
+      delaySeconds: Math.min((i + index) * 2, 43_200),
+      body: { kind: 'style' as const, productId: row.id, jobId: `style_${row.id}`, platformId: row.id.split(':')[0], searchQuery: '' },
+    })));
+  }
+  summary.queuedStyle = styleChecks.results.length;
 
   // 5c'''. Read the labels in the photos of enriched candidates (composition,
   // size, brand) and correct the seller's text. Up to 3 vision calls each.

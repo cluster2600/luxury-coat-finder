@@ -251,6 +251,31 @@ const MEN_WORDS = /(?<![\p{L}])(?:men'?s?|mens|man'?s|male|homme|uomo|herren|hom
  * (Vestiaire: /men-clothing/ vs /women-clothing/), then words in the title,
  * then women-only brands. null = unknown.
  */
+// ---------------------------------------------------------------------------
+// Style: closure and belt
+// ---------------------------------------------------------------------------
+
+export type Closure = 'double' | 'single';
+
+const DOUBLE_BREASTED = /double[\s-]?breasted|(?<![\p{L}])DB(?![\p{L}])|zweireihig|doppelreihig|doppio[\s-]?petto|doppiopetto|cruzad[oa]|crois[ée]e?(?![\p{L}])|dubbelknäppt|(?<![\p{L}])(?:6|six)[\s-]?(?:x|by)[\s-]?(?:2|3|two|three)(?![\p{L}])|polo[\s-]?coat|ulster|british[\s-]?warm|reefer/iu;
+const SINGLE_BREASTED = /single[\s-]?breasted|(?<![\p{L}])SB(?![\p{L}])|einreihig|mono[\s-]?petto|monopetto|simple[\s-]?boutonnage|fly[\s-]?front|covered[\s-]?(?:placket|buttons)|verdeckte[\s-]?knopfleiste|balmacaan|raglan[\s-]?coat/iu;
+const BELTED = /belted|(?<![\p{L}])belt(?![\p{L}])|with[\s-]?(?:a[\s-]?)?belt|ceintur(?:e|é)|gürtel|guertel|gegürtet|con[\s-]cintura|cinturato|cinturón|wrap[\s-]?coat|robe[\s-]?coat|trench/iu;
+const BELT_MISSING = /(?:no|without|missing|sans|ohne|senza|sin)\s+(?:the\s+|la\s+|den\s+)?(?:belt|ceinture|gürtel|cintura|cinturón)|belt\s+(?:missing|not\s+included)/iu;
+
+/** Double- or single-breasted from the listing text, null if it doesn't say (or says both). */
+export function detectClosure(text: string): Closure | null {
+  const double = DOUBLE_BREASTED.test(text);
+  const single = SINGLE_BREASTED.test(text);
+  if (double === single) return null;
+  return double ? 'double' : 'single';
+}
+
+/** true when the text says the coat has a belt; null when it doesn't say. */
+export function detectBelted(text: string): boolean | null {
+  if (BELT_MISSING.test(text)) return false;
+  return BELTED.test(text) ? true : null;
+}
+
 /** True when the brand only makes womenswear (Max Mara, Sportmax, Akris…). */
 export function isWomenOnlyBrand(brand: string | null | undefined): boolean {
   const value = ` ${(brand || '').toLowerCase().replace(/\s+/g, ' ').trim()} `;

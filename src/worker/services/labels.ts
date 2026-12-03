@@ -52,7 +52,7 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /** A listing photo at 1024 px (labels need the resolution), as a JPEG data URI. */
-async function labelPhoto(env: Pick<Env, 'IMAGES'>, url: string): Promise<string | null> {
+export async function labelPhoto(env: Pick<Env, 'IMAGES'>, url: string): Promise<string | null> {
   try {
     const response = await fetch(largeImageUrl(url), {
       headers: { Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
