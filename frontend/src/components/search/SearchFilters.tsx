@@ -62,6 +62,7 @@ const STYLES = [
   { value: 'single_breasted', label: 'Single-breasted', hint: 'One row, or a hidden fly front' },
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
+  { value: 'vicuna_fabric', label: 'Vicuña fabric', hint: 'Cloth lengths for a tailor, instead of coats' },
 ];
 
 type TabKey = 'materials' | 'style' | 'size' | 'color' | 'price' | 'condition' | 'platforms';

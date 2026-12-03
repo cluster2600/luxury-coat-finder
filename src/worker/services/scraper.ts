@@ -4,6 +4,7 @@ import {
   detectColor,
   extractMaterials,
   hasTargetMaterial,
+  isFabric,
   MATERIAL_KEYS,
   parseExplicitEuSize,
   parseExplicitLength,
@@ -199,8 +200,10 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 
     products = dedupeProducts(products).filter(product => !isPlaceholderListing(product));
 
-    // Clearly-not-a-coat listings (sneakers, keychains, scarves) are not stored at all.
-    const coats = products.filter(product => classifyCoat(product.title) !== false);
+    // Clearly-not-a-coat listings (sneakers, keychains, scarves) are not stored at all,
+    // except vicuña cloth lengths, which are kept apart for a tailor.
+    const coats = products.filter(product => classifyCoat(product.title) !== false
+      || (isFabric(product.title) && Boolean(extractMaterials(product.title).vicuna)));
     const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b/.test(platform.search_url_template) ? 'men' : null;
     const skipped = products.length - coats.length;
 
@@ -728,9 +731,11 @@ async function saveProduct(
     color_hex: color.hex,
     is_black: color.isBlack ? 1 : 0,
     is_coat: (() => {
+      if (isFabric(product.title)) return 0;
       const coat = classifyCoat(product.title);
       return coat === null ? null : coat ? 1 : 0;
     })(),
+    is_fabric: isFabric(product.title) ? 1 : 0,
     size_eu: sizeEu,
     size_measured_length_cm: length,
     length_cm: length,

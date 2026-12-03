@@ -52,7 +52,9 @@ export const SCHEDULED_QUERIES = [
 // and so are the plain wool coats a hidden vicuña would be sold as.
 PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
-PLATFORM_QUERIES.tutti.push('wollmantel herren vintage', 'manteau laine homme');
+// Vicuña cloth for a tailor (kept apart from coats).
+PLATFORM_QUERIES.ricardo.push('vikunja stoff', 'tissu vigogne', 'vicuna stoff');
+PLATFORM_QUERIES.tutti.push('vikunja stoff', 'tissu vigogne', 'wollmantel herren vintage', 'manteau laine homme');
 
 export interface SearchStepResult {
   platform: string;

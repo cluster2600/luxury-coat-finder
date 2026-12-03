@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -12,6 +12,8 @@ const STALE_JOB_HOURS = 2;
 
 export interface MaintenanceSummary {
   staleJobs: number;
+  /** Listings recognised as cloth lengths (kept apart from coats). */
+  fabrics: number;
   repriced: number;
   reclassified: number;
   genderCutFilled: number;
@@ -41,7 +43,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -187,6 +189,18 @@ export async function runMaintenance(
       env.DB.prepare(`UPDATE products SET gender = 'women' WHERE brand = ? AND (gender IS NULL OR gender <> 'women')`).bind(brand)));
     summary.womenBrandFixed = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
   }
+
+  // 4c. Cloth lengths (vicuña fabric for a tailor) are kept apart from coats.
+  const fabricCandidates = await env.DB.prepare(`
+    SELECT id, title FROM products WHERE is_fabric = 0 AND (
+      title LIKE '%stof%' OR title LIKE '%tissu%' OR title LIKE '%coupon%' OR title LIKE '%fabric%' OR title LIKE '%cloth%'
+      OR title LIKE '%tessut%' OR title LIKE '%stoffa%' OR title LIKE '%scampol%' OR title LIKE '%yard%' OR title LIKE '%m_tre%' OR title LIKE '%meter%')
+  `).all<{ id: string; title: string }>();
+  const fabrics = fabricCandidates.results.filter(row => isFabric(row.title));
+  if (fabrics.length) {
+    await env.DB.batch(fabrics.map(row => env.DB.prepare('UPDATE products SET is_fabric = 1, is_coat = 0 WHERE id = ?').bind(row.id)));
+  }
+  summary.fabrics = fabrics.length;
 
   // 5c''''. Coat style from the text (cheap, all live rows), then from the photos
   // for candidates whose text doesn't give the closure.

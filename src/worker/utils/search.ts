@@ -31,7 +31,9 @@ export const SEARCH_ROW_CAP = 5000;
  * them on the detail page, and hiding them would hide almost everything.
  */
 export function buildSearchQuery(filters: SearchFilters): { query: string; params: unknown[] } {
-  const conditions: string[] = ['is_active = 1', 'is_sold = 0', '(is_coat IS NULL OR is_coat = 1)'];
+  // Vicuña cloth lengths are a separate view: only them, never mixed with coats.
+  const fabricView = filters.styles?.includes('vicuna_fabric') ?? false;
+  const conditions: string[] = ['is_active = 1', 'is_sold = 0', fabricView ? 'is_fabric = 1 AND material_vicuna_pct <> 0' : '(is_coat IS NULL OR is_coat = 1) AND is_fabric = 0'];
   const params: unknown[] = [];
 
   // Menswear by default: women's listings are hidden unless gender=any.
