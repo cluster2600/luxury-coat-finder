@@ -162,6 +162,9 @@ const MATERIAL_PATTERNS = Object.fromEntries(
  */
 export function extractMaterials(text: string): Partial<Record<MaterialKey, number>> {
   if (!text) return {};
+  // "Super Vigugna" (also written "super vigogna") is a classic Italian WOOL
+  // cloth name, not vicuña: dozens of 150 € Valstar/Dolphin coats carry it.
+  text = text.replace(/super[\s-]*vig[uo]g?n[ay]|vigugna/giu, 'wool');
   // Prefix style ("70% wool") when the first percentage comes before the first fibre word.
   const firstPct = text.search(/\d{1,3}\s*%/);
   const fibreIndexes = MATERIAL_KEYS.map(key => text.search(MATERIAL_PATTERNS[key].mention)).filter(index => index >= 0);

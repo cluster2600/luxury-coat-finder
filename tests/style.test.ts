@@ -87,3 +87,12 @@ describe('isFabric', () => {
     expect(query).not.toContain('is_coat IS NULL');
   });
 });
+
+describe('Super Vigugna is wool', () => {
+  it('does not read the cloth name as vicuña', async () => {
+    const { extractMaterials } = await import('../src/worker/utils/parse');
+    expect(extractMaterials('Cappotto Valstar in super vigogna').vicuna).toBeUndefined();
+    expect(extractMaterials('laniero Super Vigugna pura lana').vicuna).toBeUndefined();
+    expect(extractMaterials('Raro cappotto in 100% Vigogna Montagnac').vicuna).toBe(100);
+  });
+});
