@@ -134,7 +134,7 @@ const MATERIAL_WORDS: Record<MaterialKey, string[]> = {
   cashmere: ['cashmere', 'cachemire', 'kaschmir', 'cachemira', 'cashemere', 'kashmir', 'カシミヤ', 'カシミア', '羊绒', '캐시미어'],
   alpaca: ['alpaca', 'alpaga', 'alpaka', 'アルパカ', '羊驼毛', '알파카'],
   camel_hair: ['camel hair', 'camelhair', 'camel-hair', 'poil de chameau', 'kamelhaar', 'pelo di cammello', 'pelo de camello', 'ラクダ毛', '骆驼毛', '낙타털'],
-  vicuna: ['vicuna', 'vicuña', 'vigogne', 'vikunja', 'vigogna', 'ビクーニャ', '维库纳', '비쿠냐'],
+  vicuna: ['vicuna', 'vicuña', 'vigogne', 'vikunja', 'vigogna', 'vicugna', 'vikuna','ビクーニャ', '维库纳', '비쿠냐'],
   wool: ['wool', 'laine', 'wolle', 'lana', 'merino', 'ウール', '羊毛', '울'],
   silk: ['silk', 'soie', 'seide', 'seta', 'シルク', '丝绸', '실크'],
 };

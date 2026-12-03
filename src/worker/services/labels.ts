@@ -128,8 +128,22 @@ export function sizeFromLabel(sizeText: string | null): { sizeEu: string; exact:
   return { sizeEu, exact };
 }
 
+/** Below this, a vicuña coat the seller never mentioned is a misread label (a 120 CHF llama coat read as "100% Vicuña"). */
+export const VICUNA_MIN_UNMENTIONED_CHF_CENTS = 100_000;
+
+/**
+ * The model sometimes reads "Vicuña" on a cheap label. Vicuña the seller did
+ * not mention is only believed on a listing priced like vicuña.
+ */
+export function plausibleVicuna(materials: Record<string, number>, row: { material_vicuna_pct?: number | null; price_chf_cents?: number | null }): boolean {
+  if (!materials.vicuna) return true;
+  if (Number(row.material_vicuna_pct ?? 0) !== 0) return true;
+  return Number(row.price_chf_cents ?? 0) >= VICUNA_MIN_UNMENTIONED_CHF_CENTS;
+}
+
 interface LabelRow {
   id: string;
+  price_chf_cents?: number | null;
   title: string;
   brand: string | null;
   gender: string | null;
@@ -141,7 +155,7 @@ interface LabelRow {
 /** Reads the labels of one listing and applies the corrections. */
 export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS'>, productId: string): Promise<LabelCorrection[]> {
   const row = await env.DB.prepare(`
-    SELECT id, title, brand, gender, size_eu, image_urls, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
+    SELECT id, title, brand, gender, size_eu, image_urls, price_chf_cents, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
     FROM products WHERE id = ?
   `).bind(productId).first<LabelRow>();
   if (!row) return [];
@@ -189,7 +203,9 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   const updates: Record<string, unknown> = { label_checked_at: new Date().toISOString(), label_facts: JSON.stringify(facts) };
 
   const materials = compositionFromLabel(facts.composition_text);
-  if (materials) {
+  if (materials && !plausibleVicuna(materials, row)) {
+    // Kept in label_facts for review, never applied.
+  } else if (materials) {
     const before = Object.fromEntries(MATERIAL_KEYS.map(k => [k, Number(row[`material_${k}_pct`] ?? 0)]).filter(([, v]) => v !== 0));
     const after = Object.fromEntries(MATERIAL_KEYS.map(k => [k, materials[k] ?? 0]).filter(([, v]) => v !== 0));
     if (JSON.stringify(before) !== JSON.stringify(after)) {
