@@ -12,7 +12,9 @@ const MAX_PHOTO_BYTES = 5_000_000;
 
 export const photoKey = (productId: string, index: number) => `photos/${productId}/${index}`;
 export const photoPath = (productId: string, index: number, width: number) =>
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}`;
+  // v= busts browser caches that kept broken responses for a week; bump it
+  // if broken photos ever get cached again.
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=2`;
 
 /** Ask the source CDN for a large rendition where its URL format allows it. */
 export function largeImageUrl(url: string): string {

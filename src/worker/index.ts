@@ -68,7 +68,9 @@ app.all('*', async (c) => {
 
 app.onError((err, c) => {
   console.error('Worker error:', err);
-  return c.json({ data: null, error: 'Internal server error' }, 500);
+  // Never cacheable: a 500 sent with a photo's "immutable, 1 week" header was
+  // kept by browsers and kept photos broken after the bug was fixed (02.12.2026).
+  return c.json({ data: null, error: 'Internal server error' }, 500, { 'Cache-Control': 'no-store' });
 });
 
 export default {
