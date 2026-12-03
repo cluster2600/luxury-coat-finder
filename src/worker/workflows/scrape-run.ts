@@ -15,9 +15,15 @@ export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted', 'ricardo',
 
 /** Swiss marketplaces are searched in German and French, the languages sellers write in. */
 export const PLATFORM_QUERIES: Record<string, string[]> = {
-  ricardo: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel herren', 'manteau cachemire homme', 'vikunja mantel'],
-  tutti: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel', 'manteau cachemire homme'],
+  ricardo: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel herren', 'manteau cachemire homme', 'vikunja mantel', 'vikunja', 'vigogne', 'vicuna'],
+  tutti: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel', 'manteau cachemire homme', 'vikunja', 'vigogne', 'vicuna'],
 };
+
+/**
+ * Vicuña is rare: besides the material searches, the houses that cut vicuña
+ * coats are searched by name on every platform without a per-platform list.
+ */
+export const VICUNA_QUERIES = ['vicuna', 'vicuna overcoat', 'loro piana vicuna', 'kiton vicuna', 'zegna vicuna', 'brioni vicuna', 'cesare attolini vicuna'];
 
 /**
  * Searches run inside each platform's men's (coat) section. No size in the
@@ -31,7 +37,11 @@ export const SCHEDULED_QUERIES = [
   'camel hair coat',
   'vicuna coat',
   'long cashmere coat',
+  ...VICUNA_QUERIES,
 ];
+
+// Vinted sellers write in their own language; vicuña is searched in each.
+PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'vigogne', 'vikunja', 'vigogna'];
 
 export interface SearchStepResult {
   platform: string;
