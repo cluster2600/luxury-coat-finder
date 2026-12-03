@@ -30,6 +30,12 @@ export const VICUNA_QUERIES = ['vicuna', 'vicuna overcoat', 'loro piana vicuna',
  * wool or vintage coat. These searches bring such coats in so their labels
  * get read; the label check then flags the vicuña.
  */
+/**
+ * More listings: sellers often name the house and the cut, not the fibre.
+ * The coat section and the parsers then sort out size, length and material.
+ */
+export const HOUSE_QUERIES = ['loro piana coat', 'kiton coat', 'brioni coat', 'zegna coat', 'brunello cucinelli coat', 'cesare attolini coat', 'isaia coat', 'belvest coat', 'canali coat', 'ralph lauren purple label coat', 'agnona coat', 'polo coat', 'chesterfield coat', 'camel overcoat', 'ulster coat'];
+
 export const HIDDEN_VICUNA_QUERIES = ['vintage wool overcoat', 'bespoke overcoat', 'tailor made overcoat', 'vintage camel overcoat', 'vintage brown overcoat'];
 
 /**
@@ -46,6 +52,7 @@ export const SCHEDULED_QUERIES = [
   'long cashmere coat',
   ...VICUNA_QUERIES,
   ...HIDDEN_VICUNA_QUERIES,
+  ...HOUSE_QUERIES,
 ];
 
 // Vinted sellers write in their own language; vicuña is searched in each,
@@ -53,6 +60,8 @@ export const SCHEDULED_QUERIES = [
 PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 // Vicuña cloth for a tailor (kept apart from coats).
+PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire');
+PLATFORM_QUERIES.tutti.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir');
 PLATFORM_QUERIES.ricardo.push('vikunja stoff', 'tissu vigogne', 'vicuna stoff');
 PLATFORM_QUERIES.tutti.push('vikunja stoff', 'tissu vigogne', 'wollmantel herren vintage', 'manteau laine homme');
 
