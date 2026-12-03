@@ -15,8 +15,8 @@ export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted', 'ricardo',
 
 /** Swiss marketplaces are searched in German and French, the languages sellers write in. */
 export const PLATFORM_QUERIES: Record<string, string[]> = {
-  ricardo: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel herren', 'manteau cachemire homme', 'vikunja mantel', 'vikunja', 'vigogne', 'vicuna'],
-  tutti: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel', 'manteau cachemire homme', 'vikunja', 'vigogne', 'vicuna'],
+  ricardo: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel herren', 'manteau cachemire homme', 'vikunja mantel', 'manteau vigogne', 'vicuna mantel'],
+  tutti: ['kaschmir mantel herren', 'kamelhaar mantel', 'alpaka mantel', 'manteau cachemire homme', 'vikunja mantel', 'manteau vigogne', 'vicuna mantel'],
 };
 
 /**
@@ -50,7 +50,7 @@ export const SCHEDULED_QUERIES = [
 
 // Vinted sellers write in their own language; vicuña is searched in each,
 // and so are the plain wool coats a hidden vicuña would be sold as.
-PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'vigogne', 'vikunja', 'vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
+PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 PLATFORM_QUERIES.tutti.push('wollmantel herren vintage', 'manteau laine homme');
 
