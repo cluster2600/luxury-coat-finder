@@ -40,7 +40,7 @@ export async function runMaintenance(
   env: Env,
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 100, styleLimit = 300 } = options;
+  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
   const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0 };
   const now = new Date().toISOString();
 
@@ -225,7 +225,18 @@ export async function runMaintenance(
     WHERE label_checked_at IS NULL AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
       AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
       AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
-    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+    -- First the likeliest hidden vicuña: no fine fibre stated, in vicuña's
+    -- natural browns or with no real brand (vintage, tailor-made). Then the
+    -- listings already in a fine fibre, to correct their composition.
+    ORDER BY CASE
+        WHEN material_cashmere_pct = 0 AND material_alpaca_pct = 0 AND material_camel_hair_pct = 0 AND material_vicuna_pct = 0
+          AND (LOWER(COALESCE(color_primary, '')) LIKE '%camel%' OR LOWER(COALESCE(color_primary, '')) LIKE '%brown%'
+            OR LOWER(COALESCE(color_primary, '')) LIKE '%tan%' OR LOWER(COALESCE(color_primary, '')) LIKE '%beige%'
+            OR brand IS NULL OR LOWER(brand) IN ('vintage', 'other', 'custom', 'bespoke', 'unbranded', 'handmade'))
+          THEN 0
+        WHEN material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0 THEN 1
+        ELSE 2
+      END,
       last_seen_at DESC
     LIMIT ?
   `).bind(labelLimit).all<{ id: string }>();

@@ -30,7 +30,7 @@ export interface LabelFacts {
 }
 
 export interface LabelCorrection {
-  field: 'materials' | 'size_eu' | 'brand' | 'gender';
+  field: 'materials' | 'size_eu' | 'brand' | 'gender' | 'vicuna_hidden';
   from: unknown;
   to: unknown;
 }
@@ -43,6 +43,7 @@ Transcribe only what is printed on labels. Never guess from the garment itself. 
 - composition_text: the OUTER fabric composition exactly as printed, with percentages (e.g. "90% wool 10% cashmere"). Leave out lining, padding and trims. null if no composition label is legible.
 - size_text: the size exactly as printed (e.g. "IT 52", "50", "42R", "L"), all systems if several. null if no size label is legible.
 - brand_text: the brand name on the label, or null.
+Look closely for any label naming vicuña (also spelled vicuna, vigogne, vikunja, vigogna), e.g. a woven cloth label "Pure Vicuña" or a mill label: copy it into composition_text even without percentages.
 If no photo shows a legible label, return {"labels": [], "composition_text": null, "size_text": null, "brand_text": null}.`;
 
 function toBase64(bytes: Uint8Array): string {
@@ -128,22 +129,28 @@ export function sizeFromLabel(sizeText: string | null): { sizeEu: string; exact:
   return { sizeEu, exact };
 }
 
-/** Below this, a vicuña coat the seller never mentioned is a misread label (a 120 CHF llama coat read as "100% Vicuña"). */
-export const VICUNA_MIN_UNMENTIONED_CHF_CENTS = 100_000;
+/**
+ * Vicuña on a label the seller never mentioned: the coat is sold as plain
+ * wool (or as nothing at all). These are the finds; there is no price cap.
+ */
+export function isHiddenVicuna(materials: Record<string, number> | null, row: Record<string, unknown>): boolean {
+  return Boolean(materials?.vicuna) && Number(row.material_vicuna_pct ?? 0) === 0;
+}
 
 /**
- * The model sometimes reads "Vicuña" on a cheap label. Vicuña the seller did
- * not mention is only believed on a listing priced like vicuña.
+ * Cloth and maker labels often say "Pure Vicuña" or just "Vicuña" with no
+ * percentage. That is enough to flag the coat.
  */
-export function plausibleVicuna(materials: Record<string, number>, row: { material_vicuna_pct?: number | null; price_chf_cents?: number | null }): boolean {
-  if (!materials.vicuna) return true;
-  if (Number(row.material_vicuna_pct ?? 0) !== 0) return true;
-  return Number(row.price_chf_cents ?? 0) >= VICUNA_MIN_UNMENTIONED_CHF_CENTS;
+export function vicunaFromLabel(text: string | null): Record<string, number> | null {
+  if (!text) return null;
+  const materials = extractMaterials(text);
+  if (!materials.vicuna) return null;
+  if (materials.vicuna !== MATERIAL_PRESENT_UNKNOWN) return null;
+  return { vicuna: /\b(?:pure|pura|puro|pur|rein|100)\b/i.test(text) ? 100 : MATERIAL_PRESENT_UNKNOWN };
 }
 
 interface LabelRow {
   id: string;
-  price_chf_cents?: number | null;
   title: string;
   brand: string | null;
   gender: string | null;
@@ -155,7 +162,7 @@ interface LabelRow {
 /** Reads the labels of one listing and applies the corrections. */
 export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS'>, productId: string): Promise<LabelCorrection[]> {
   const row = await env.DB.prepare(`
-    SELECT id, title, brand, gender, size_eu, image_urls, price_chf_cents, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
+    SELECT id, title, brand, gender, size_eu, image_urls, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
     FROM products WHERE id = ?
   `).bind(productId).first<LabelRow>();
   if (!row) return [];
@@ -202,10 +209,18 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   const corrections: LabelCorrection[] = [];
   const updates: Record<string, unknown> = { label_checked_at: new Date().toISOString(), label_facts: JSON.stringify(facts) };
 
-  const materials = compositionFromLabel(facts.composition_text);
-  if (materials && !plausibleVicuna(materials, row)) {
-    // Kept in label_facts for review, never applied.
-  } else if (materials) {
+  // A full composition replaces everything; a bare "Vicuña" label only adds vicuña.
+  const full = compositionFromLabel(facts.composition_text);
+  const vicunaOnly = full ? null : vicunaFromLabel(facts.composition_text);
+  const materials = full ?? (vicunaOnly && {
+    ...Object.fromEntries(MATERIAL_KEYS.map(k => [k, Number(row[`material_${k}_pct`] ?? 0)])),
+    ...vicunaOnly,
+  });
+  if (isHiddenVicuna(materials, row)) {
+    updates.vicuna_hidden = 1;
+    corrections.push({ field: 'vicuna_hidden', from: null, to: true });
+  }
+  if (materials) {
     const before = Object.fromEntries(MATERIAL_KEYS.map(k => [k, Number(row[`material_${k}_pct`] ?? 0)]).filter(([, v]) => v !== 0));
     const after = Object.fromEntries(MATERIAL_KEYS.map(k => [k, materials[k] ?? 0]).filter(([, v]) => v !== 0));
     if (JSON.stringify(before) !== JSON.stringify(after)) {

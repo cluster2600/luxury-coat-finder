@@ -177,7 +177,9 @@ export const ProductCard = ({
             <div className="flex gap-1.5">
               {discount > 0 && <Badge variant="danger" size="sm">-{discount}%</Badge>}
               {(product.materialVicunaPct > 0 || product.materialVicunaPct === -1) && (
-                <Badge variant="gold" size="sm" dot>Vicuña</Badge>
+                <Badge variant="gold" size="sm" dot title={product.vicunaHidden ? 'Read on the label; the seller does not mention vicuña' : undefined}>
+                  {product.vicunaHidden ? 'Hidden vicuña' : 'Vicuña'}
+                </Badge>
               )}
             </div>
             {heart}

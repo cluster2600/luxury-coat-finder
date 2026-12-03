@@ -64,6 +64,8 @@ export interface Product {
   materialAlpacaPct: number;
   materialCamelHairPct: number;
   materialVicunaPct: number;
+  /** Vicuña read on a label of a listing whose seller never mentioned it. */
+  vicunaHidden?: boolean;
   materialWoolPct: number;
   materialSilkPct: number;
   materialOther: string[];
