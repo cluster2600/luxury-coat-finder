@@ -55,3 +55,16 @@ describe('parseStyleAnswer', () => {
     expect(parseStyleAnswer('nonsense')).toBeNull();
   });
 });
+
+describe('classifyCoat non-coats (vicuña searches)', () => {
+  it.each([
+    ['Pull Fedeli 100% Vicuna Taille 40/42', false],
+    ['Loro Piana Vicuña Iconic Crewneck', false],
+    ['Amethyst Engel Figur Edelstein Vikunja', false],
+    ['Coupon tissu vigogne 3 m', false],
+    ['Manteau 100% vicuna (vigogne)', true],
+  ])('%s → %s', async (title, expected) => {
+    const { classifyCoat } = await import('../src/worker/utils/parse');
+    expect(classifyCoat(title)).toBe(expected);
+  });
+});
