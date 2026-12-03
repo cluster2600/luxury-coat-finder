@@ -209,6 +209,20 @@ const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|chuck taylor|bapesta|(?
  * "Coat" wins over accessory words ("coat with detachable scarf").
  * A plain "jacket" is not a long coat, but "car coat jacket" is.
  */
+const FABRIC_WORDS = /(?<![\p{L}])(?:\p{L}*stoffe?|tissus?|coupons?|fabrics?|cloth|yardage|tessut[oi]|stoffa|scampol[oi]|métrage|metraggio)(?![\p{L}])|\d+(?:[.,]\d+)?\s*(?:mètres?|metres?|meters?|meter|yards?|yds?)(?![\p{L}])/iu;
+const GARMENT_WORDS = /(?<![\p{L}])(?:over)?coats?(?![\p{L}])|topcoat|manteau(?![\p{L}])|mantel(?![\p{L}])|cappotto(?![\p{L}])|jacket|veste|sakko|jacke(?![\p{L}])|blazer|anzug(?![\p{L}])|suit(?![\p{L}])/iu;
+
+/**
+ * A cloth length for a tailor ("Vikunja Stoff 3 m", "coupon tissu vigogne"),
+ * not a made garment. "Mantelstoff" (coat cloth) is cloth; "manteau en
+ * tissu" is a coat.
+ */
+export function isFabric(title: string): boolean {
+  if (!title || !FABRIC_WORDS.test(title)) return false;
+  const rest = title.replace(/coat(?:ing)?\s+(?:fabric|cloth)|(?:fabric|cloth)\s+for\s+(?:a\s+)?(?:coat|suit|jacket)s?|cloth\s+coat/giu, m => (/^cloth\s+coat$/i.test(m) ? 'coat' : ''));
+  return !GARMENT_WORDS.test(rest);
+}
+
 export function classifyCoat(title: string): boolean | null {
   if (!title) return null;
   // "Sport coat" and "suit coat" are tailored jackets, not overcoats.

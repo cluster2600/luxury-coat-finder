@@ -68,3 +68,22 @@ describe('classifyCoat non-coats (vicuña searches)', () => {
     expect(classifyCoat(title)).toBe(expected);
   });
 });
+
+describe('isFabric', () => {
+  it.each([
+    ['3 STÜCK WOLLSTOFFE MIT CASHMERE-VICUNA', true],
+    ['Coupon tissu vigogne 3 m', true],
+    ['Vikunja Mantelstoff 2,5 Meter', true],
+    ['Vicuna coating fabric 3 yards', true],
+    ['Manteau en tissu vigogne', false],
+    ['Loro Piana vicuña overcoat', false],
+  ])('%s → %s', async (title, expected) => {
+    const { isFabric } = await import('../src/worker/utils/parse');
+    expect(isFabric(title)).toBe(expected);
+  });
+  it('fabric view replaces the coat condition', () => {
+    const { query } = buildSearchQuery({ materials: [], excludedColors: [], styles: ['vicuna_fabric'] } as any);
+    expect(query).toContain('is_fabric = 1');
+    expect(query).not.toContain('is_coat IS NULL');
+  });
+});
