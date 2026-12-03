@@ -251,7 +251,16 @@ const MEN_WORDS = /(?<![\p{L}])(?:men'?s?|mens|man'?s|male|homme|uomo|herren|hom
  * (Vestiaire: /men-clothing/ vs /women-clothing/), then words in the title,
  * then women-only brands. null = unknown.
  */
+/** True when the brand only makes womenswear (Max Mara, Sportmax, Akris…). */
+export function isWomenOnlyBrand(brand: string | null | undefined): boolean {
+  const value = ` ${(brand || '').toLowerCase().replace(/\s+/g, ' ').trim()} `;
+  return value.trim().length > 1 && WOMEN_ONLY_BRANDS.some(name => value === ` ${name} ` || value.startsWith(` ${name} `));
+}
+
 export function detectGender(title: string, url = '', brand: string | null = null): Gender | null {
+  // A women-only brand wins over everything, including a seller's "men's" or a
+  // men's section: those brands make no menswear, so the listing is mislabelled.
+  if (isWomenOnlyBrand(brand)) return 'women';
   if (/\/women[-_]?(?:clothing|swear)?\b|\/womenswear\//i.test(url)) return 'women';
   if (/\/men-clothing\/|\/menswear\//i.test(url)) return 'men';
   const text = `${title} ${brand || ''}`;

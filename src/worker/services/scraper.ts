@@ -23,6 +23,7 @@ import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
+import { applyLabelCheck } from './labels';
 import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
 import { indexListings } from './semantic';
@@ -113,6 +114,10 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
   }
   if (message.kind === 'visual' && message.productId) {
     await applyVisualCheck(env, message.productId);
+    return;
+  }
+  if (message.kind === 'label' && message.productId) {
+    await applyLabelCheck(env, message.productId);
     return;
   }
   if (message.kind === 'length' && message.productId) {

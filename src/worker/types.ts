@@ -263,7 +263,7 @@ export interface ScrapeQueueMessage {
    * 'detail': user-submitted product URL (has a scrape_jobs row).
    * 'enrich': re-read one known product's detail page (no scrape_jobs row).
    */
-  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed' | 'length';
+  kind?: 'search' | 'detail' | 'enrich' | 'visual' | 'photos' | 'embed' | 'length' | 'label';
   /** For 'embed': a batch of listings to (re)index. */
   productIds?: string[];
   productId?: string;

@@ -170,6 +170,9 @@ describe('detectGender', () => {
     ['Cacharel Herrenmantel aus Wolle und Kaschmir', '', null, 'men'],
     ['Eleganter Damenmantel Kaschmir', '', null, 'women'],
     ['Atelier Torino Herren-Kaschmirmantel', '', null, 'men'],
+    ["Men's camel cashmere coat", 'https://www.vestiairecollective.com/men-clothing/coats/x-3.shtml', 'Max Mara', 'women'],
+    ['Herren Mantel Kaschmir', '', 'SPORTMAX', 'women'],
+    ['Overcoat', '', 'Maximilian', null],
   ])('%s', (title, url, brand, expected) => {
     expect(detectGender(title, url, brand)).toBe(expected);
   });
