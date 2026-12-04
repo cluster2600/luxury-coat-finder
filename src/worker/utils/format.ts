@@ -28,6 +28,10 @@ function normaliseRow(product: ProductData): Record<string, any> {
     materialAlpacaPct: read('materialAlpacaPct', 'material_alpaca_pct', 0) ?? 0,
     materialCamelHairPct: read('materialCamelHairPct', 'material_camel_hair_pct', 0) ?? 0,
     materialVicunaPct: read('materialVicunaPct', 'material_vicuna_pct', 0) ?? 0,
+    materialYakPct: read('materialYakPct', 'material_yak_pct', 0) ?? 0,
+    materialGuanacoPct: read('materialGuanacoPct', 'material_guanaco_pct', 0) ?? 0,
+    materialQiviutPct: read('materialQiviutPct', 'material_qiviut_pct', 0) ?? 0,
+    materialLlamaPct: read('materialLlamaPct', 'material_llama_pct', 0) ?? 0,
     materialWoolPct: read('materialWoolPct', 'material_wool_pct', 0) ?? 0,
     materialSilkPct: read('materialSilkPct', 'material_silk_pct', 0) ?? 0,
     materialOther: read('materialOther', 'material_other', null),
@@ -65,6 +69,9 @@ function normaliseRow(product: ProductData): Record<string, any> {
     closure: read('closure', 'closure', null),
     belted: read('belted', 'belted', null),
     vicunaHidden: read('vicunaHidden', 'vicuna_hidden', 0),
+    furCollar: read('furCollar', 'fur_collar', null),
+    furLining: read('furLining', 'fur_lining', null),
+    furKind: read('furKind', 'fur_kind', null),
     enrichedAt: read('enrichedAt', 'enriched_at', null),
     storedPhotos: read('storedPhotos', 'stored_photos', null),
     duplicateOf: read('duplicateOf', 'duplicate_of', null),
@@ -118,6 +125,10 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   label('Cashmere', p.materialCashmerePct);
   label('Alpaca', p.materialAlpacaPct);
   label('Camel Hair', p.materialCamelHairPct);
+  label('Yak', p.materialYakPct);
+  label('Guanaco', p.materialGuanacoPct);
+  label('Qiviut', p.materialQiviutPct);
+  label('Llama', p.materialLlamaPct);
   label('Wool', p.materialWoolPct);
   label('Silk', p.materialSilkPct);
   const otherMaterials = parseJsonArray(p.materialOther);
@@ -150,6 +161,10 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     materialAlpacaPct: p.materialAlpacaPct,
     materialCamelHairPct: p.materialCamelHairPct,
     materialVicunaPct: p.materialVicunaPct,
+    materialYakPct: p.materialYakPct,
+    materialGuanacoPct: p.materialGuanacoPct,
+    materialQiviutPct: p.materialQiviutPct,
+    materialLlamaPct: p.materialLlamaPct,
     materialWoolPct: p.materialWoolPct,
     materialSilkPct: p.materialSilkPct,
     materialOther: otherMaterials,
@@ -214,6 +229,9 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     closure: p.closure ?? null,
     belted: p.belted === null || p.belted === undefined ? null : Boolean(p.belted),
     vicunaHidden: Boolean(p.vicunaHidden),
+    furCollar: Boolean(p.furCollar),
+    furLining: Boolean(p.furLining),
+    furKind: p.furKind ?? null,
     sizeConfirmed: Boolean(p.sizeEu),
     lengthConfirmed: p.lengthCm !== null && p.lengthCm !== undefined,
     enrichedAt: p.enrichedAt,

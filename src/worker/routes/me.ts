@@ -18,7 +18,7 @@ meRoute.get('/preferences', async (c) => {
 });
 
 const preferencesSchema = z.object({
-  targetMaterials: z.array(z.enum(['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'wool', 'silk'])).max(6),
+  targetMaterials: z.array(z.enum(['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'wool', 'silk'])).max(10),
   excludedColors: z.array(z.string().max(30)).max(20),
   targetSizeEu: z.string().regex(/^\d{2}$/),
   minLengthCm: z.number().min(0).max(200),

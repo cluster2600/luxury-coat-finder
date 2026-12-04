@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, detectFur, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -14,6 +14,8 @@ export interface MaintenanceSummary {
   staleJobs: number;
   /** Listings recognised as cloth lengths (kept apart from coats). */
   fabrics: number;
+  /** Listings whose text names a fur collar or fur lining. */
+  furFromText: number;
   repriced: number;
   reclassified: number;
   genderCutFilled: number;
@@ -43,7 +45,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, furFromText: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -201,6 +203,21 @@ export async function runMaintenance(
     await env.DB.batch(fabrics.map(row => env.DB.prepare('UPDATE products SET is_fabric = 1, is_coat = 0 WHERE id = ?').bind(row.id)));
   }
   summary.fabrics = fabrics.length;
+
+  // 4d. Fur on the collar or inside, from the listing text (photos fill the rest).
+  const furRows = await env.DB.prepare(`
+    SELECT id, title, description FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND fur_collar IS NULL AND fur_lining IS NULL
+  `).all<{ id: string; title: string; description: string | null }>();
+  const furUpdates = furRows.results
+    .map(row => ({ id: row.id, fur: detectFur(`${row.title} ${row.description || ''}`) }))
+    .filter(row => row.fur.collar || row.fur.lining);
+  for (let i = 0; i < furUpdates.length; i += 50) {
+    await env.DB.batch(furUpdates.slice(i, i + 50).map(({ id, fur }) =>
+      env.DB.prepare('UPDATE products SET fur_collar = ?, fur_lining = ?, fur_kind = ? WHERE id = ?')
+        .bind(fur.collar ? 1 : null, fur.lining ? 1 : null, fur.kind, id)));
+  }
+  summary.furFromText = furUpdates.length;
 
   // 5c''''. Coat style from the text (cheap, all live rows), then from the photos
   // for candidates whose text doesn't give the closure.

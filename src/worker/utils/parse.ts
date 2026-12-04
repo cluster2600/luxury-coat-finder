@@ -3,9 +3,10 @@
  * unit-tested in tests/parse.test.ts.
  */
 
-export const MATERIAL_KEYS = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'wool', 'silk'] as const;
+export const MATERIAL_KEYS = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'wool', 'silk'] as const;
 export type MaterialKey = typeof MATERIAL_KEYS[number];
-export const TARGET_MATERIALS: MaterialKey[] = ['cashmere', 'alpaca', 'camel_hair', 'vicuna'];
+/** Fine and rare fibres the owner hunts for (wool and silk are only context). */
+export const TARGET_MATERIALS: MaterialKey[] = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'];
 
 /**
  * Material percentage stored when a fibre is mentioned without a percentage
@@ -135,6 +136,10 @@ const MATERIAL_WORDS: Record<MaterialKey, string[]> = {
   alpaca: ['alpaca', 'alpaga', 'alpaka', 'アルパカ', '羊驼毛', '알파카'],
   camel_hair: ['camel hair', 'camelhair', 'camel-hair', 'poil de chameau', 'kamelhaar', 'pelo di cammello', 'pelo de camello', 'ラクダ毛', '骆驼毛', '낙타털'],
   vicuna: ['vicuna', 'vicuña', 'vigogne', 'vikunja', 'vigogna', 'vicugna', 'vikuna','ビクーニャ', '维库纳', '비쿠냐'],
+  yak: ['yak', 'yack', 'yakwolle', 'yak wool', 'ヤク', '牦牛绒', '야크'],
+  guanaco: ['guanaco', 'guanako', 'guanaque', 'グアナコ', '原驼'],
+  qiviut: ['qiviut', 'qiviuk', 'muskox', 'musk ox', 'boeuf musqué', 'bœuf musqué', 'moschusochse', 'bue muschiato'],
+  llama: ['llama', 'lama', 'lamawolle', 'lana di lama', 'laine de lama', 'ラマ', '美洲驼'],
   wool: ['wool', 'laine', 'wolle', 'lana', 'merino', 'ウール', '羊毛', '울'],
   silk: ['silk', 'soie', 'seide', 'seta', 'シルク', '丝绸', '실크'],
 };
@@ -143,7 +148,9 @@ const MATERIAL_PATTERNS = Object.fromEntries(
   Object.entries(MATERIAL_WORDS).map(([key, words]) => {
     const alternatives = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s-]+/g, '[\\s-]*')).join('|');
     // Latin words must start at a word boundary ("Atlanta" is not "lana").
-    const bounded = `(?<![\\p{Script=Latin}])(?:${alternatives})`;
+    // Short words also need an end boundary ("Lamarthe" is not lama, "Yakuza" not yak).
+    const end = key === 'yak' || key === 'llama' ? '(?![\\p{Script=Latin}])' : '';
+    const bounded = `(?<![\\p{Script=Latin}])(?:${alternatives})${end}`;
     return [key, {
       // "70% cashmere", "70 % virgin wool"
       prefix: new RegExp(`(\\d{1,3})\\s*%\\s*(?:[\\p{L}-]+\\s+){0,2}?${bounded}`, 'giu'),
@@ -212,7 +219,57 @@ const NOT_COAT_WORDS = /sneakers?|shoes?|boots?|loafers?|chuck taylor|bapesta|(?
  * "Coat" wins over accessory words ("coat with detachable scarf").
  * A plain "jacket" is not a long coat, but "car coat jacket" is.
  */
-const FABRIC_WORDS = /(?<![\p{L}])(?:\p{L}*stoffe?|tissus?|coupons?|fabrics?|cloth|yardage|tessut[oi]|stoffa|scampol[oi]|métrage|metraggio)(?![\p{L}])|\d+(?:[.,]\d+)?\s*(?:mètres?|metres?|meters?|meter|yards?|yds?)(?![\p{L}])/iu;
+// ---------------------------------------------------------------------------
+// Fur collar / fur lining
+// ---------------------------------------------------------------------------
+
+/** Most specific first; 'fur' is the generic fallback. "Fox Brothers" is a cloth mill. */
+const FUR_KINDS: [string, string][] = [
+  ['mink', 'mink|vison|nerz|visone|visón'],
+  ['sable', 'zibeline|zobel|zibellino|sable(?=\\s*(?:fur|collar|lined|lining))|russian sable'],
+  ['fox', 'fox(?!\\s*bro)|renard|fuchs|volpe'],
+  ['beaver', 'beaver|castor(?!\\p{L})|biber|castoro'],
+  ['astrakhan', 'astra[ck]h?an|persianer|karakul|breitschwanz|persian lamb|agnello persiano'],
+  ['chinchilla', 'chinchilla'],
+  ['otter', 'otter|loutre|lontra'],
+  ['nutria', 'nutria|ragondin'],
+  ['marten', 'marten|martre|marder|faina'],
+  ['lynx', 'lynx|luchs|lince'],
+  ['raccoon', 'raccoon|raton laveur|waschbär|procione'],
+  ['coyote', 'coyote'],
+  ['muskrat', 'muskrat|musquash|rat musqué|bisam'],
+  ['rabbit', 'rabbit|lapin|kaninchen|coniglio'],
+  ['shearling', 'shearling|sheepskin|lammfell|montone|peau de mouton|mouton(?!\\p{L})'],
+  ['fur', 'fur(?:red)?(?!\\p{L})|fourrure|pelz|pelliccia|fell(?=kragen|futter)'],
+];
+const FUR_ANY = FUR_KINDS.map(([, words]) => words).join('|');
+const COLLAR = 'collars?|(?<!\\p{L})col(?!\\p{L})|kragen|collo|cuello|colletto';
+const LINING = 'lin(?:ed|ing)|doubl[ée]e?|doublure|gefüttert|futter|foderat[oa]|fodera|forrad[oa]|inside|intérieur|interieur|innen|interno';
+const near = (a: string, b: string) => new RegExp(`(?:${a})[^.,;!\\n]{0,25}?(?:${b})|(?:${b})[^.,;!\\n]{0,25}?(?:${a})`, 'iu');
+const FUR_COLLAR = near(FUR_ANY, COLLAR);
+const FUR_LINING = near(FUR_ANY, LINING);
+const FAUX_FUR = /faux|fausse|fake|synth|kunstpelz|kunstfell|ecopelliccia|eco[\s-]?fur|imitation|vegan/iu;
+
+export interface FurFacts {
+  collar: boolean;
+  lining: boolean;
+  /** mink, fox, astrakhan…; 'faux' for imitation; 'fur' when the kind isn't named. */
+  kind: string | null;
+}
+
+/** Fur on the collar or inside the coat, from the listing text. */
+export function detectFur(text: string): FurFacts {
+  if (!text) return { collar: false, lining: false, kind: null };
+  const collar = FUR_COLLAR.test(text);
+  const lining = FUR_LINING.test(text);
+  if (!collar && !lining) return { collar, lining, kind: null };
+  const kind = FAUX_FUR.test(text)
+    ? 'faux'
+    : FUR_KINDS.find(([, words]) => new RegExp(`(?:${words})`, 'iu').test(text))?.[0] ?? 'fur';
+  return { collar, lining, kind };
+}
+
+const FABRIC_WORDS =/(?<![\p{L}])(?:\p{L}*stoffe?|tissus?|coupons?|fabrics?|cloth|yardage|tessut[oi]|stoffa|scampol[oi]|métrage|metraggio)(?![\p{L}])|\d+(?:[.,]\d+)?\s*(?:mètres?|metres?|meters?|meter|yards?|yds?)(?![\p{L}])/iu;
 const GARMENT_WORDS = /(?<![\p{L}])(?:over)?coats?(?![\p{L}])|topcoat|manteau(?![\p{L}])|mantel(?![\p{L}])|cappotto(?![\p{L}])|jacket|veste|sakko|jacke(?![\p{L}])|blazer|anzug(?![\p{L}])|suit(?![\p{L}])/iu;
 
 /**

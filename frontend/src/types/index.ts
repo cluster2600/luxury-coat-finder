@@ -3,6 +3,10 @@ export type MaterialType =
   | 'cashmere'
   | 'alpaca'
   | 'camel_hair'
+  | 'yak'
+  | 'guanaco'
+  | 'qiviut'
+  | 'llama'
   | 'wool'
   | 'silk';
 
@@ -63,9 +67,17 @@ export interface Product {
   materialCashmerePct: number;
   materialAlpacaPct: number;
   materialCamelHairPct: number;
+  materialYakPct?: number;
+  materialGuanacoPct?: number;
+  materialQiviutPct?: number;
+  materialLlamaPct?: number;
   materialVicunaPct: number;
   /** Vicuña read on a label of a listing whose seller never mentioned it. */
   vicunaHidden?: boolean;
+  /** Fur on the collar / inside the coat; furKind = mink, fox… ('faux' for imitation). */
+  furCollar?: boolean;
+  furLining?: boolean;
+  furKind?: string | null;
   materialWoolPct: number;
   materialSilkPct: number;
   materialOther: string[];

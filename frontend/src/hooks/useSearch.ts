@@ -4,7 +4,7 @@ import { api, buildSearchUrl } from '../utils/api';
 
 export const DEFAULT_FILTERS: SearchFilters = {
   q: '',
-  materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna'],
+  materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'],
   excludedColors: ['black'],
   targetSizeEu: '52',
   targetSizeUs: null,
