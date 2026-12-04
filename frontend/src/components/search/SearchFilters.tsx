@@ -28,6 +28,10 @@ const MATERIALS: { value: MaterialType; label: string; icon: string }[] = [
   { value: 'cashmere', label: 'Cashmere', icon: '🐐' },
   { value: 'alpaca', label: 'Alpaca', icon: '🦙' },
   { value: 'camel_hair', label: 'Camel hair', icon: '🐫' },
+  { value: 'yak', label: 'Yak', icon: '🐂' },
+  { value: 'guanaco', label: 'Guanaco', icon: '🦙' },
+  { value: 'qiviut', label: 'Qiviut', icon: '🐃' },
+  { value: 'llama', label: 'Llama', icon: '🦙' },
   { value: 'wool', label: 'Wool', icon: '🐑' },
   { value: 'silk', label: 'Silk', icon: '🧵' },
 ];
@@ -62,6 +66,7 @@ const STYLES = [
   { value: 'single_breasted', label: 'Single-breasted', hint: 'One row, or a hidden fly front' },
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
+  { value: 'fur', label: 'Fur collar / lining', hint: 'Real fur on the collar or inside (mink, fox, astrakhan…)' },
   { value: 'vicuna_fabric', label: 'Vicuña fabric', hint: 'Cloth lengths for a tailor, instead of coats' },
 ];
 
@@ -99,7 +104,7 @@ export const SearchFilters = ({
 
   const clearAll = () => {
     onFiltersChange({
-      materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna'],
+      materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'],
       excludedColors: ['black'],
       targetSizeEu: '52',
       minLengthCm: 120,

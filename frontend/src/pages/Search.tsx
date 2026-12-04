@@ -19,7 +19,7 @@ import type { MaterialType, Product, SearchFilters, SortBy } from '../types';
 const VIEW_MODES = ['grid', 'list'] as const;
 type ViewMode = (typeof VIEW_MODES)[number];
 
-const MATERIAL_VALUES: MaterialType[] = ['vicuna', 'cashmere', 'alpaca', 'camel_hair', 'wool', 'silk'];
+const MATERIAL_VALUES: MaterialType[] = ['vicuna', 'cashmere', 'alpaca', 'camel_hair', 'yak', 'guanaco', 'qiviut', 'llama', 'wool', 'silk'];
 
 function csv(value: string | null): string[] {
   return (value || '').split(',').map(v => v.trim()).filter(Boolean);

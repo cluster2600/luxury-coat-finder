@@ -108,6 +108,10 @@ export function getMaterialLabels(product: Product): string[] {
     materialLabel('Cashmere', product.materialCashmerePct),
     materialLabel('Alpaca', product.materialAlpacaPct),
     materialLabel('Camel Hair', product.materialCamelHairPct),
+    materialLabel('Yak', product.materialYakPct ?? 0),
+    materialLabel('Guanaco', product.materialGuanacoPct ?? 0),
+    materialLabel('Qiviut', product.materialQiviutPct ?? 0),
+    materialLabel('Llama', product.materialLlamaPct ?? 0),
     materialLabel('Wool', product.materialWoolPct),
     materialLabel('Silk', product.materialSilkPct),
   ].filter((label): label is string => Boolean(label));
@@ -139,6 +143,10 @@ export function getPrimaryMaterial(product: Product): MaterialType | null {
     { type: 'cashmere', pct: product.materialCashmerePct },
     { type: 'alpaca', pct: product.materialAlpacaPct },
     { type: 'camel_hair', pct: product.materialCamelHairPct },
+    { type: 'yak', pct: product.materialYakPct ?? 0 },
+    { type: 'guanaco', pct: product.materialGuanacoPct ?? 0 },
+    { type: 'qiviut', pct: product.materialQiviutPct ?? 0 },
+    { type: 'llama', pct: product.materialLlamaPct ?? 0 },
     { type: 'wool', pct: product.materialWoolPct },
     { type: 'silk', pct: product.materialSilkPct },
   ];
@@ -153,6 +161,10 @@ export function getMaterialColor(material: MaterialType): string {
     cashmere: 'text-rose-700 bg-rose-100 border-rose-300',
     alpaca: 'text-emerald-700 bg-emerald-100 border-emerald-300',
     camel_hair: 'text-amber-800 bg-amber-100 border-amber-400',
+    yak: 'text-stone-800 bg-stone-100 border-stone-400',
+    guanaco: 'text-orange-800 bg-orange-100 border-orange-400',
+    qiviut: 'text-slate-800 bg-slate-100 border-slate-400',
+    llama: 'text-yellow-800 bg-yellow-100 border-yellow-400',
     wool: 'text-slate-700 bg-slate-100 border-slate-300',
     silk: 'text-purple-700 bg-purple-100 border-purple-300',
   };
@@ -165,6 +177,10 @@ export function getMaterialIcon(material: MaterialType): string {
     cashmere: '🐐',
     alpaca: '🦙',
     camel_hair: '🐫',
+    yak: '🐂',
+    guanaco: '🦙',
+    qiviut: '🐃',
+    llama: '🦙',
     wool: '🐑',
     silk: '🧵',
   };

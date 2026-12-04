@@ -181,6 +181,11 @@ export const ProductCard = ({
                   {product.vicunaHidden ? 'Hidden vicuña' : 'Vicuña'}
                 </Badge>
               )}
+              {(product.furCollar || product.furLining) && product.furKind !== 'faux' && (
+                <Badge variant="luxury" size="sm" title={product.furKind ?? 'fur'}>
+                  {product.furCollar ? 'Fur collar' : 'Fur lined'}{product.furKind && product.furKind !== 'fur' ? ` · ${product.furKind}` : ''}
+                </Badge>
+              )}
             </div>
             {heart}
           </div>

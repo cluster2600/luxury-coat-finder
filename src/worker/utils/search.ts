@@ -7,6 +7,10 @@ const MATERIAL_COLUMNS: Record<string, string> = {
   alpaca: 'material_alpaca_pct',
   camel_hair: 'material_camel_hair_pct',
   vicuna: 'material_vicuna_pct',
+  yak: 'material_yak_pct',
+  guanaco: 'material_guanaco_pct',
+  qiviut: 'material_qiviut_pct',
+  llama: 'material_llama_pct',
   wool: 'material_wool_pct',
   silk: 'material_silk_pct',
 };
@@ -16,6 +20,10 @@ const MATERIAL_FIELDS: Record<string, string> = {
   alpaca: 'materialAlpacaPct',
   camel_hair: 'materialCamelHairPct',
   vicuna: 'materialVicunaPct',
+  yak: 'materialYakPct',
+  guanaco: 'materialGuanacoPct',
+  qiviut: 'materialQiviutPct',
+  llama: 'materialLlamaPct',
   wool: 'materialWoolPct',
   silk: 'materialSilkPct',
 };
@@ -67,6 +75,8 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   if (closures.length) conditions.push(`closure IN (${closures.map(c => `'${c}'`).join(', ')})`);
   if (styles.includes('belted')) conditions.push('belted = 1');
   // Vicuña found on a label the seller never mentioned.
+  // Fur on the collar or inside (real fur; imitation is left out).
+  if (styles.includes('fur')) conditions.push("(fur_collar = 1 OR fur_lining = 1) AND COALESCE(fur_kind, '') <> 'faux'");
   if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
 
   // Black is excluded by default; pass excludedColors=none to include everything.
