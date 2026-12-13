@@ -87,13 +87,22 @@ export async function storedPhotoDataUris(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, k
   for (const key of keys.slice(0, limit)) {
     const object = await env.PHOTOS.get(key);
     if (!object) continue;
-    const result = await env.IMAGES.input(object.body as any)
-      .transform({ width: 512, height: 512, fit: 'scale-down' })
-      .output({ format: 'image/jpeg', quality: 80 });
-    const bytes = new Uint8Array(await result.response().arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    uris.push(`data:image/jpeg;base64,${btoa(binary)}`);
+    const original = new Uint8Array(await object.arrayBuffer());
+    const toDataUri = (bytes: Uint8Array, type: string) => {
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return `data:${type};base64,${btoa(binary)}`;
+    };
+    try {
+      const result = await env.IMAGES.input(new Blob([original], { type: object.httpMetadata?.contentType ?? 'image/jpeg' }) as any)
+        .transform({ width: 512, height: 512, fit: 'scale-down' })
+        .output({ format: 'image/jpeg', quality: 80 });
+      uris.push(toDataUri(new Uint8Array(await result.response().arrayBuffer()), 'image/jpeg'));
+    } catch {
+      // Resizing failed (e.g. Images transform unavailable): the vision model
+      // can read the stored original instead of getting no photo at all.
+      uris.push(toDataUri(original, object.httpMetadata?.contentType ?? 'image/jpeg'));
+    }
   }
   return uris;
 }
