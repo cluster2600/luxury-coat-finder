@@ -15,6 +15,7 @@ const MATERIAL_COLUMNS: Record<string, string> = {
   guanaco: 'material_guanaco_pct',
   qiviut: 'material_qiviut_pct',
   llama: 'material_llama_pct',
+  mohair: 'material_mohair_pct',
   vicuna: 'material_vicuna_pct',
   wool: 'material_wool_pct',
   silk: 'material_silk_pct',

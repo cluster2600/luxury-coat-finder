@@ -32,6 +32,7 @@ function normaliseRow(product: ProductData): Record<string, any> {
     materialGuanacoPct: read('materialGuanacoPct', 'material_guanaco_pct', 0) ?? 0,
     materialQiviutPct: read('materialQiviutPct', 'material_qiviut_pct', 0) ?? 0,
     materialLlamaPct: read('materialLlamaPct', 'material_llama_pct', 0) ?? 0,
+    materialMohairPct: read('materialMohairPct', 'material_mohair_pct', 0) ?? 0,
     materialWoolPct: read('materialWoolPct', 'material_wool_pct', 0) ?? 0,
     materialSilkPct: read('materialSilkPct', 'material_silk_pct', 0) ?? 0,
     materialOther: read('materialOther', 'material_other', null),
@@ -129,6 +130,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   label('Guanaco', p.materialGuanacoPct);
   label('Qiviut', p.materialQiviutPct);
   label('Llama', p.materialLlamaPct);
+  label('Mohair', p.materialMohairPct);
   label('Wool', p.materialWoolPct);
   label('Silk', p.materialSilkPct);
   const otherMaterials = parseJsonArray(p.materialOther);
@@ -165,6 +167,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     materialGuanacoPct: p.materialGuanacoPct,
     materialQiviutPct: p.materialQiviutPct,
     materialLlamaPct: p.materialLlamaPct,
+    materialMohairPct: p.materialMohairPct,
     materialWoolPct: p.materialWoolPct,
     materialSilkPct: p.materialSilkPct,
     materialOther: otherMaterials,

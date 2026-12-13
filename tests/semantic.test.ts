@@ -5,7 +5,7 @@ import { buildSearchQuery } from '../src/worker/utils/search';
 const row = {
   id: 'vestiaire:1', platform_id: 'vestiaire', title: 'Cashmere coat', brand: 'Loro Piana', description: 'Long single-breasted overcoat.',
   color_primary: 'Camel', size_eu: '52', price_chf_cents: 100000,
-  material_cashmere_pct: 100, material_alpaca_pct: 0, material_camel_hair_pct: 0, material_vicuna_pct: 0, material_wool_pct: -1, material_silk_pct: 0,
+  material_cashmere_pct: 100, material_alpaca_pct: 0, material_camel_hair_pct: 0, material_vicuna_pct: 0, material_mohair_pct: 0, material_wool_pct: -1, material_silk_pct: 0,
 };
 
 describe('embeddingText', () => {

@@ -4,7 +4,7 @@ import type { Env, Preferences, UserPreferencesRow } from '../types';
 export const OWNER_ID = 'me';
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  targetMaterials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'],
+  targetMaterials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'mohair'],
   excludedColors: ['black'],
   targetSizeEu: '52',
   minLengthCm: 120,

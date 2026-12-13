@@ -112,6 +112,7 @@ export function getMaterialLabels(product: Product): string[] {
     materialLabel('Guanaco', product.materialGuanacoPct ?? 0),
     materialLabel('Qiviut', product.materialQiviutPct ?? 0),
     materialLabel('Llama', product.materialLlamaPct ?? 0),
+    materialLabel('Mohair', product.materialMohairPct ?? 0),
     materialLabel('Wool', product.materialWoolPct),
     materialLabel('Silk', product.materialSilkPct),
   ].filter((label): label is string => Boolean(label));
@@ -147,6 +148,7 @@ export function getPrimaryMaterial(product: Product): MaterialType | null {
     { type: 'guanaco', pct: product.materialGuanacoPct ?? 0 },
     { type: 'qiviut', pct: product.materialQiviutPct ?? 0 },
     { type: 'llama', pct: product.materialLlamaPct ?? 0 },
+    { type: 'mohair', pct: product.materialMohairPct ?? 0 },
     { type: 'wool', pct: product.materialWoolPct },
     { type: 'silk', pct: product.materialSilkPct },
   ];
@@ -165,6 +167,7 @@ export function getMaterialColor(material: MaterialType): string {
     guanaco: 'text-orange-800 bg-orange-100 border-orange-400',
     qiviut: 'text-slate-800 bg-slate-100 border-slate-400',
     llama: 'text-yellow-800 bg-yellow-100 border-yellow-400',
+    mohair: 'text-violet-800 bg-violet-100 border-violet-300',
     wool: 'text-slate-700 bg-slate-100 border-slate-300',
     silk: 'text-purple-700 bg-purple-100 border-purple-300',
   };
@@ -181,6 +184,7 @@ export function getMaterialIcon(material: MaterialType): string {
     guanaco: '🦙',
     qiviut: '🐃',
     llama: '🦙',
+    mohair: '🧶',
     wool: '🐑',
     silk: '🧵',
   };

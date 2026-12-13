@@ -3,10 +3,10 @@
  * unit-tested in tests/parse.test.ts.
  */
 
-export const MATERIAL_KEYS = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'wool', 'silk'] as const;
+export const MATERIAL_KEYS = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'mohair', 'wool', 'silk'] as const;
 export type MaterialKey = typeof MATERIAL_KEYS[number];
 /** Fine and rare fibres the owner hunts for (wool and silk are only context). */
-export const TARGET_MATERIALS: MaterialKey[] = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'];
+export const TARGET_MATERIALS: MaterialKey[] = ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'mohair'];
 
 /**
  * Material percentage stored when a fibre is mentioned without a percentage
@@ -140,6 +140,8 @@ const MATERIAL_WORDS: Record<MaterialKey, string[]> = {
   guanaco: ['guanaco', 'guanako', 'guanaque', 'グアナコ', '原驼'],
   qiviut: ['qiviut', 'qiviuk', 'muskox', 'musk ox', 'boeuf musqué', 'bœuf musqué', 'moschusochse', 'bue muschiato'],
   llama: ['llama', 'lama', 'lamawolle', 'lana di lama', 'laine de lama', 'ラマ', '美洲驼'],
+  // One word in most languages ("35% Mohair 65% pura lana" on a Moessmer mill label).
+  mohair: ['kid mohair', 'mohair', 'モヘア', '马海毛', '安哥拉山羊毛', '모헤어'],
   wool: ['wool', 'laine', 'wolle', 'lana', 'merino', 'ウール', '羊毛', '울'],
   silk: ['silk', 'soie', 'seide', 'seta', 'シルク', '丝绸', '실크'],
 };
