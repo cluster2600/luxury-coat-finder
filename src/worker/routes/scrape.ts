@@ -1,4 +1,5 @@
 import { applyLabelCheck } from '../services/labels';
+import { evaluateAfterLabelCheck } from '../services/alerts';
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -184,6 +185,7 @@ scrapeRoute.post('/label-check/:id', async (c) => {
   const id = c.req.param('id');
   const started = Date.now();
   const corrections = await applyLabelCheck(c.env, id);
+  if (corrections.length > 0) await evaluateAfterLabelCheck(c.env, id);
   const row = await c.env.DB.prepare('SELECT label_facts FROM products WHERE id = ?').bind(id).first<{ label_facts: string | null }>();
   return c.json({ data: { id, facts: row?.label_facts ? JSON.parse(row.label_facts) : null, corrections, ms: Date.now() - started }, error: null });
 });

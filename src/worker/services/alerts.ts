@@ -145,3 +145,22 @@ export async function evaluateProductAlerts(
     await createAlert(env, 'sold', row, `${row.title} is no longer available`, `sold:${row.id}`, notify);
   }
 }
+
+/**
+ * Re-evaluate after a label check corrected facts (size, fibres, or a
+ * Milano Vice boutique label). Detail enrichment evaluates alerts before the
+ * queued label check runs, so a coat that only matches on label facts (e.g.
+ * the milano_vice flag) would never alert without this. Price/sold are
+ * neutralised (previous = current) so the label check itself cannot fire
+ * spurious price-drop or sold alerts; dedupe keys make repeats harmless.
+ */
+export async function evaluateAfterLabelCheck(
+  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
+  productId: string,
+): Promise<void> {
+  const row = await env.DB.prepare('SELECT price_chf_cents, is_sold FROM products WHERE id = ?')
+    .bind(productId)
+    .first<{ price_chf_cents: number | null; is_sold: number }>();
+  if (!row) return;
+  await evaluateProductAlerts(env, productId, row.price_chf_cents, Boolean(row.is_sold));
+}

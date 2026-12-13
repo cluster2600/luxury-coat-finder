@@ -48,6 +48,7 @@ export const ProductCard = ({
   variant = 'default',
 }: ProductCardProps) => {
   const [imageError, setImageError] = useState(false);
+  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -74,7 +75,12 @@ export const ProductCard = ({
     ? Math.round(((product.priceOriginalCents - product.priceCurrentCents) / product.priceOriginalCents) * 100)
     : 0;
 
-  const imageUrl = product.thumbnailUrl || product.imageUrls?.[0] || '/placeholder-coat.svg';
+  const imageUrl = fallbackSrc || product.thumbnailUrl || product.imageUrls?.[0] || '/placeholder-coat.svg';
+  const handleImageError = () => {
+    const source = product.sourceImageUrls?.[0];
+    if (source && source !== imageUrl) setFallbackSrc(source);
+    else setImageError(true);
+  };
 
   const heart = canSave && (
     <Button
@@ -108,7 +114,7 @@ export const ProductCard = ({
               src={imageUrl}
               alt={product.title}
               className="w-full h-full object-cover"
-              onError={() => setImageError(true)}
+              onError={handleImageError}
               loading="lazy"
             />
           ) : (
@@ -163,7 +169,7 @@ export const ProductCard = ({
             src={imageUrl}
             alt={product.title}
             className={cn('w-full h-full object-cover transition-transform duration-500', hovered && 'scale-105')}
-            onError={() => setImageError(true)}
+            onError={handleImageError}
             loading="lazy"
           />
         ) : (

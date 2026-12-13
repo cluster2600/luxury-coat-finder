@@ -21,7 +21,7 @@ import {
 import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
-import { evaluateProductAlerts } from './alerts';
+import { evaluateAfterLabelCheck, evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
 import { applyLabelCheck } from './labels';
@@ -123,7 +123,10 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     return;
   }
   if (message.kind === 'label' && message.productId) {
-    await applyLabelCheck(env, message.productId);
+    const corrections = await applyLabelCheck(env, message.productId);
+    // Label facts can make a listing match (hidden fibre, corrected size, or
+    // the Milano Vice flag) after detail enrichment already evaluated alerts.
+    if (corrections.length > 0) await evaluateAfterLabelCheck(env, message.productId);
     return;
   }
   if (message.kind === 'length' && message.productId) {

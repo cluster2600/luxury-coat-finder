@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, detectFur, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, detectFur, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -33,6 +33,9 @@ export interface MaintenanceSummary {
 }
 
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
+/** Any target fibre (cashmere, mohair, …) — used to prioritise queues. */
+const TARGET_FIBRE_ANY = `(${TARGET_MATERIALS.map(key => `material_${key}_pct <> 0`).join(' OR ')})`;
+const NO_TARGET_FIBRE = `(${TARGET_MATERIALS.map(key => `material_${key}_pct = 0`).join(' AND ')})`;
 
 /**
  * Housekeeping, run by the cron and on demand (POST /api/scrape/maintenance):
@@ -138,7 +141,7 @@ export async function runMaintenance(
     SELECT id FROM products
     WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND is_black = 0 AND (is_coat IS NULL OR is_coat = 1)
       AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+    ORDER BY ${TARGET_FIBRE_ANY} DESC,
              last_seen_at DESC
     LIMIT ?
   `).bind(backfillLimit).all<{ id: string }>();
@@ -237,7 +240,7 @@ export async function runMaintenance(
     WHERE style_checked_at IS NULL AND (closure IS NULL OR belted IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
       AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
       AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 1
-    ORDER BY (material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0) DESC,
+    ORDER BY ${TARGET_FIBRE_ANY} DESC,
       last_seen_at DESC
     LIMIT ?
   `).bind(styleLimit).all<{ id: string }>();
@@ -265,12 +268,12 @@ export async function runMaintenance(
     -- in a fine fibre, to correct their composition.
     ORDER BY CASE
         WHEN LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%' THEN 0
-        WHEN material_cashmere_pct = 0 AND material_alpaca_pct = 0 AND material_camel_hair_pct = 0 AND material_vicuna_pct = 0
+        WHEN ${NO_TARGET_FIBRE}
           AND (LOWER(COALESCE(color_primary, '')) LIKE '%camel%' OR LOWER(COALESCE(color_primary, '')) LIKE '%brown%'
             OR LOWER(COALESCE(color_primary, '')) LIKE '%tan%' OR LOWER(COALESCE(color_primary, '')) LIKE '%beige%'
             OR brand IS NULL OR LOWER(brand) IN ('vintage', 'other', 'custom', 'bespoke', 'unbranded', 'handmade'))
           THEN 1
-        WHEN material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0 THEN 2
+        WHEN ${TARGET_FIBRE_ANY} THEN 2
         ELSE 3
       END,
       last_seen_at DESC
