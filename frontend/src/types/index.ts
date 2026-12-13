@@ -76,6 +76,8 @@ export interface Product {
   materialVicunaPct: number;
   /** Vicuña read on a label of a listing whose seller never mentioned it. */
   vicunaHidden?: boolean;
+  /** "G. Armani exclusive for MILANO VICE" boutique label read in the photos. */
+  milanoVice?: boolean;
   /** Fur on the collar / inside the coat; furKind = mink, fox… ('faux' for imitation). */
   furCollar?: boolean;
   furLining?: boolean;

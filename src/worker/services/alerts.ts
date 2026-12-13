@@ -50,7 +50,9 @@ export function matchesPreferences(row: ProductRow, prefs: Preferences): boolean
   if (row.is_black && prefs.excludedColors.includes('black')) return false;
   const colour = (row.color_primary || '').toLowerCase();
   if (colour && prefs.excludedColors.some(excluded => excluded !== 'black' && colour.includes(excluded.toLowerCase()))) return false;
-  if (!prefs.targetMaterials.some(material => Number(row[MATERIAL_COLUMNS[material]] ?? 0) !== 0)) return false;
+  // A Milano Vice boutique label is a match on its own, whatever the fibre.
+  if (!prefs.targetMaterials.some(material => Number(row[MATERIAL_COLUMNS[material]] ?? 0) !== 0)
+    && Number(row.milano_vice ?? 0) !== 1) return false;
   if (!sizeIncludes(row.size_eu, Number(prefs.targetSizeEu))) return false;
   if (row.length_cm !== null && row.length_cm < prefs.minLengthCm) return false;
   if (prefs.maxPriceCents && (row.price_chf_cents === null || row.price_chf_cents > prefs.maxPriceCents)) return false;

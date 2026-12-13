@@ -255,18 +255,23 @@ export async function runMaintenance(
     SELECT id FROM products
     WHERE label_checked_at IS NULL AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
       AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-      AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
-    -- First the likeliest hidden vicuña: no fine fibre stated, in vicuña's
-    -- natural browns or with no real brand (vintage, tailor-made). Then the
-    -- listings already in a fine fibre, to correct their composition.
+      -- Black coats are included for Armani: the Milano Vice hunt found a
+      -- dark coat whose boutique label only shows in a photo.
+      AND (is_black = 0 OR LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%')
+      AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
+    -- First Armani listings (Milano Vice label hunt), then the likeliest
+    -- hidden vicuña: no fine fibre stated, in vicuña's natural browns or
+    -- with no real brand (vintage, tailor-made). Then the listings already
+    -- in a fine fibre, to correct their composition.
     ORDER BY CASE
+        WHEN LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%' THEN 0
         WHEN material_cashmere_pct = 0 AND material_alpaca_pct = 0 AND material_camel_hair_pct = 0 AND material_vicuna_pct = 0
           AND (LOWER(COALESCE(color_primary, '')) LIKE '%camel%' OR LOWER(COALESCE(color_primary, '')) LIKE '%brown%'
             OR LOWER(COALESCE(color_primary, '')) LIKE '%tan%' OR LOWER(COALESCE(color_primary, '')) LIKE '%beige%'
             OR brand IS NULL OR LOWER(brand) IN ('vintage', 'other', 'custom', 'bespoke', 'unbranded', 'handmade'))
-          THEN 0
-        WHEN material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0 THEN 1
-        ELSE 2
+          THEN 1
+        WHEN material_cashmere_pct <> 0 OR material_alpaca_pct <> 0 OR material_camel_hair_pct <> 0 OR material_vicuna_pct <> 0 THEN 2
+        ELSE 3
       END,
       last_seen_at DESC
     LIMIT ?

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compositionFromLabel, parseLabelAnswer, sizeFromLabel } from '../src/worker/services/labels';
+import { compositionFromLabel, hasMilanoViceLabel, parseLabelAnswer, sizeFromLabel } from '../src/worker/services/labels';
 
 describe('compositionFromLabel', () => {
   it('reads a complete outer-fabric label', () => {
@@ -40,8 +40,20 @@ describe('parseLabelAnswer', () => {
       composition_text: '90% wool 10% cashmere',
       size_text: null,
       brand_text: 'Kiton',
+      text: '90% WO 10% CA',
       photos: [7],
     });
+  });
+});
+
+describe('Milano Vice label', () => {
+  it('reads the boutique label off any transcribed label text', () => {
+    expect(hasMilanoViceLabel('G. Armani exclusive for MILANO VICE')).toBe(true);
+    expect(hasMilanoViceLabel('MILANO-VICE', 'Made in Italy')).toBe(true);
+    expect(hasMilanoViceLabel(null, 'Moessmer MOHAIR 35% Mohair 65% pura lana')).toBe(false);
+    expect(hasMilanoViceLabel('Giorgio Armani A Milano Borgonuovo 21')).toBe(false);
+    expect(hasMilanoViceLabel('Vice', null)).toBe(false);
+    expect(hasMilanoViceLabel()).toBe(false);
   });
 });
 

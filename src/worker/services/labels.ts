@@ -25,12 +25,14 @@ export interface LabelFacts {
   /** Size as printed ("IT 52", "42R", "L"). */
   size_text: string | null;
   brand_text: string | null;
+  /** Every label transcription joined, so boutique names are not lost. */
+  text: string;
   /** 1-based photo numbers (in listing order) that showed a label. */
   photos: number[];
 }
 
 export interface LabelCorrection {
-  field: 'materials' | 'size_eu' | 'brand' | 'gender' | 'vicuna_hidden';
+  field: 'materials' | 'size_eu' | 'brand' | 'gender' | 'vicuna_hidden' | 'milano_vice';
   from: unknown;
   to: unknown;
 }
@@ -44,6 +46,7 @@ Transcribe only what is printed on labels. Never guess from the garment itself. 
 - size_text: the size exactly as printed (e.g. "IT 52", "50", "42R", "L"), all systems if several. null if no size label is legible.
 - brand_text: the brand name on the label, or null.
 Look closely for any label naming vicuña (also spelled vicuna, vigogne, vikunja, vigogna), e.g. a woven cloth label "Pure Vicuña" or a mill label: copy it into composition_text even without percentages.
+Look closely for a boutique label reading "MILANO VICE" (e.g. "G. Armani exclusive for MILANO VICE"): copy that exact wording into brand_text.
 If no photo shows a legible label, return {"labels": [], "composition_text": null, "size_text": null, "brand_text": null}.`;
 
 function toBase64(bytes: Uint8Array): string {
@@ -89,14 +92,14 @@ export function parseLabelAnswer(raw: unknown, photoNumbers: number[]): LabelFac
     }
   }
   if (!value || typeof value !== 'object') return null;
-  const labels = Array.isArray(value.labels) ? value.labels : [];
-  const photos = labels
-    .map((label: any) => Number(label?.photo))
-    .filter((n: number) => photoNumbers.includes(n));
+  const labels = (Array.isArray(value.labels) ? value.labels : [])
+    .filter((label: any) => photoNumbers.includes(Number(label?.photo)));
+  const photos = labels.map((label: any) => Number(label.photo));
   return {
     composition_text: text(value.composition_text),
     size_text: text(value.size_text),
     brand_text: text(value.brand_text),
+    text: labels.map((label: any) => text(label?.text)).filter(Boolean).join(' | '),
     photos: [...new Set<number>(photos)],
   };
 }
@@ -149,6 +152,15 @@ export function vicunaFromLabel(text: string | null): Record<string, number> | n
   return { vicuna: /\b(?:pure|pura|puro|pur|rein|100)\b/i.test(text) ? 100 : MATERIAL_PRESENT_UNKNOWN };
 }
 
+/**
+ * The "G. Armani exclusive for MILANO VICE" boutique label. Sellers almost
+ * never write it in the listing text — it only exists in a label photo — so
+ * it is read off the transcription and flagged like hidden vicuña.
+ */
+export function hasMilanoViceLabel(...texts: (string | null | undefined)[]): boolean {
+  return texts.some(textValue => textValue && /\bmilano[\s-]*vice\b/i.test(textValue));
+}
+
 interface LabelRow {
   id: string;
   title: string;
@@ -176,9 +188,13 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   // Photo 1 is the garment; labels are usually among the last photos.
   const numbered = urls.map((url, i) => ({ url, n: i + 1 })).slice(1).reverse();
 
-  const facts: LabelFacts = { composition_text: null, size_text: null, brand_text: null, photos: [] };
+  const facts: LabelFacts = { composition_text: null, size_text: null, brand_text: null, text: '', photos: [] };
+  // Armani candidates keep reading batches: the boutique label is often not in
+  // the first photos read, and stopping at composition+size would miss it.
+  const armaniCandidate = /armani/i.test(`${row.title} ${row.brand || ''}`);
   for (let b = 0; b < MAX_BATCHES && b * BATCH < numbered.length; b++) {
-    if (facts.composition_text && facts.size_text) break;
+    const milanoFound = hasMilanoViceLabel(facts.brand_text, facts.composition_text, facts.text);
+    if (facts.composition_text && facts.size_text && (milanoFound || !armaniCandidate)) break;
     const batch = numbered.slice(b * BATCH, (b + 1) * BATCH);
     const images = (await Promise.all(batch.map(async p => ({ n: p.n, uri: await labelPhoto(env, p.url) }))))
       .filter((p): p is { n: number; uri: string } => Boolean(p.uri));
@@ -200,6 +216,7 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
       facts.composition_text ??= answer.composition_text;
       facts.size_text ??= answer.size_text;
       facts.brand_text ??= answer.brand_text;
+      if (answer.text) facts.text = facts.text ? `${facts.text} | ${answer.text}` : answer.text;
       facts.photos.push(...answer.photos);
     } catch (error) {
       console.warn('Label check failed:', error);
@@ -219,6 +236,10 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   if (isHiddenVicuna(materials, row)) {
     updates.vicuna_hidden = 1;
     corrections.push({ field: 'vicuna_hidden', from: null, to: true });
+  }
+  if (hasMilanoViceLabel(facts.brand_text, facts.composition_text, facts.text)) {
+    updates.milano_vice = 1;
+    corrections.push({ field: 'milano_vice', from: null, to: true });
   }
   if (materials) {
     const before = Object.fromEntries(MATERIAL_KEYS.map(k => [k, Number(row[`material_${k}_pct`] ?? 0)]).filter(([, v]) => v !== 0));
