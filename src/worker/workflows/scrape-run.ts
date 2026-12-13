@@ -39,6 +39,27 @@ export const HOUSE_QUERIES = ['loro piana coat', 'kiton coat', 'brioni coat', 'z
 export const HIDDEN_VICUNA_QUERIES = ['vintage wool overcoat', 'bespoke overcoat', 'tailor made overcoat', 'vintage camel overcoat', 'vintage brown overcoat'];
 
 /**
+ * Mohair was invisible before: no material column, no queries. Vintage Italian
+ * sellers name the cloth (often a Moessmer mill label: "35% Mohair 65% pura
+ * lana"), not the fibre searches above.
+ */
+export const MOHAIR_QUERIES = ['mohair coat', 'mohair overcoat', 'long mohair coat'];
+
+/**
+ * Exact-first hunt after a sold "Giorgio Armani vintage mohair, Made in Italy"
+ * coat with a "G. Armani exclusive for MILANO VICE" label: Armani + mohair
+ * first, then the house and the mill by name, then same-style substitutes.
+ */
+export const ARMANI_QUERIES = [
+  'giorgio armani mohair coat',
+  'armani mohair coat',
+  'armani vintage coat',
+  'giorgio armani coat',
+  'moessmer mohair coat',
+  'milano vice armani coat',
+];
+
+/**
  * Searches run inside each platform's men's (coat) section. No size in the
  * query: platforms match "52" as text and drop listings that state the size
  * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
@@ -53,15 +74,17 @@ export const SCHEDULED_QUERIES = [
   ...VICUNA_QUERIES,
   ...HIDDEN_VICUNA_QUERIES,
   ...HOUSE_QUERIES,
+  ...MOHAIR_QUERIES,
+  ...ARMANI_QUERIES,
 ];
 
 // Vinted sellers write in their own language; vicuña is searched in each,
 // and so are the plain wool coats a hidden vicuña would be sold as.
-PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme'];
+PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme', 'cappotto mohair uomo', 'manteau mohair homme', 'cappotto armani vintage uomo'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 // Vicuña cloth for a tailor (kept apart from coats).
-PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire');
-PLATFORM_QUERIES.tutti.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir');
+PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire', 'mohair mantel herren');
+PLATFORM_QUERIES.tutti.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'mohair mantel herren');
 PLATFORM_QUERIES.ricardo.push('vikunja stoff', 'tissu vigogne', 'vicuna stoff');
 PLATFORM_QUERIES.tutti.push('vikunja stoff', 'tissu vigogne', 'wollmantel herren vintage', 'manteau laine homme');
 

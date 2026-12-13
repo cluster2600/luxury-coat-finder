@@ -91,6 +91,15 @@ describe('extractMaterials', () => {
     expect(extractMaterials('Cappotto 100% cachemire')).toEqual({ cashmere: 100 });
     expect(extractMaterials('Mantel aus Kaschmir')).toEqual({ cashmere: MATERIAL_PRESENT_UNKNOWN });
   });
+
+  it('reads mohair, including the Moessmer mill label composition', () => {
+    expect(extractMaterials('35% Mohair, 65% pura lana')).toEqual({ mohair: 35, wool: 65 });
+    expect(extractMaterials('100% Mohair')).toEqual({ mohair: 100 });
+    expect(extractMaterials('Armani mohair vintage overcoat')).toEqual({ mohair: MATERIAL_PRESENT_UNKNOWN });
+    expect(extractMaterials('Kid mohair coat')).toEqual({ mohair: MATERIAL_PRESENT_UNKNOWN });
+    expect(extractMaterials('Mantel aus Mohair')).toEqual({ mohair: MATERIAL_PRESENT_UNKNOWN });
+    expect(extractMaterials('Cappotto Giorgio Armani vintage mohair Made in Italy')).toEqual({ mohair: MATERIAL_PRESENT_UNKNOWN });
+  });
 });
 
 describe('classifyCoat', () => {

@@ -137,6 +137,7 @@ productsRoute.get('/facets', async (c) => {
           SUM(CASE WHEN material_alpaca_pct <> 0 THEN 1 ELSE 0 END) as alpaca,
           SUM(CASE WHEN material_camel_hair_pct <> 0 THEN 1 ELSE 0 END) as camel_hair,
           SUM(CASE WHEN material_vicuna_pct <> 0 THEN 1 ELSE 0 END) as vicuna,
+          SUM(CASE WHEN material_mohair_pct <> 0 THEN 1 ELSE 0 END) as mohair,
           SUM(CASE WHEN material_wool_pct <> 0 THEN 1 ELSE 0 END) as wool,
           SUM(CASE WHEN material_silk_pct <> 0 THEN 1 ELSE 0 END) as silk
         FROM products WHERE ${live}
@@ -213,6 +214,7 @@ productsRoute.get('/:id/similar', async (c) => {
           OR (material_alpaca_pct <> 0 AND ? <> 0)
           OR (material_vicuna_pct <> 0 AND ? <> 0)
           OR (material_camel_hair_pct <> 0 AND ? <> 0)
+          OR (material_mohair_pct <> 0 AND ? <> 0)
         )
         AND (? = '' OR size_eu = ?)
       ORDER BY (brand = ?) DESC, last_seen_at DESC
@@ -220,7 +222,7 @@ productsRoute.get('/:id/similar', async (c) => {
     `).bind(
       id,
       product.brand || '', product.brand || '',
-      product.materialCashmerePct, product.materialAlpacaPct, product.materialVicunaPct, product.materialCamelHairPct,
+      product.materialCashmerePct, product.materialAlpacaPct, product.materialVicunaPct, product.materialCamelHairPct, product.materialMohairPct ?? 0,
       product.sizeEu || '', product.sizeEu || '',
       product.brand || '',
       limit,

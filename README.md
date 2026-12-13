@@ -245,7 +245,7 @@ Public extras: `GET /api/stats/health` (per-platform governor state, coverage, l
 | Filter | Type | Description |
 |---|---|---|
 | `q` | string | Text in title, brand or description |
-| `materials` | list | `cashmere`, `alpaca`, `camel_hair`, `vicuna`, `wool`, `silk` (any of) |
+| `materials` | list | `cashmere`, `alpaca`, `camel_hair`, `vicuna`, `yak`, `guanaco`, `qiviut`, `llama`, `mohair`, `wool`, `silk` (any of) |
 | `excludedColors` | list | Default `black`; `none` includes everything |
 | `targetSizeEu` | string | EU size, matches ranges like `50-52` |
 | `minLengthCm` | number | Minimum measured length |

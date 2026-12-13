@@ -12,6 +12,7 @@ const MATERIALS = [
   { value: 'cashmere', label: 'Cashmere' },
   { value: 'alpaca', label: 'Alpaca' },
   { value: 'camel_hair', label: 'Camel hair' },
+  { value: 'mohair', label: 'Mohair' },
   { value: 'wool', label: 'Wool' },
   { value: 'silk', label: 'Silk' },
 ];

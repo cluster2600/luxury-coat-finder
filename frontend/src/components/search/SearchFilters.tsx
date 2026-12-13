@@ -32,6 +32,7 @@ const MATERIALS: { value: MaterialType; label: string; icon: string }[] = [
   { value: 'guanaco', label: 'Guanaco', icon: '🦙' },
   { value: 'qiviut', label: 'Qiviut', icon: '🐃' },
   { value: 'llama', label: 'Llama', icon: '🦙' },
+  { value: 'mohair', label: 'Mohair', icon: '🧶' },
   { value: 'wool', label: 'Wool', icon: '🐑' },
   { value: 'silk', label: 'Silk', icon: '🧵' },
 ];
@@ -104,7 +105,7 @@ export const SearchFilters = ({
 
   const clearAll = () => {
     onFiltersChange({
-      materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama'],
+      materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'mohair'],
       excludedColors: ['black'],
       targetSizeEu: '52',
       minLengthCm: 120,

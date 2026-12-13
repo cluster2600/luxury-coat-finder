@@ -28,6 +28,7 @@ interface ListingForEmbedding {
   material_alpaca_pct: number;
   material_camel_hair_pct: number;
   material_vicuna_pct: number;
+  material_mohair_pct: number;
   material_wool_pct: number;
   material_silk_pct: number;
 }
@@ -42,7 +43,7 @@ export async function vectorId(productId: string): Promise<string> {
 export function embeddingText(row: ListingForEmbedding): string {
   const fibres = [
     ['cashmere', row.material_cashmere_pct], ['alpaca', row.material_alpaca_pct], ['camel hair', row.material_camel_hair_pct],
-    ['vicuña', row.material_vicuna_pct], ['wool', row.material_wool_pct], ['silk', row.material_silk_pct],
+    ['vicuña', row.material_vicuna_pct], ['mohair', row.material_mohair_pct], ['wool', row.material_wool_pct], ['silk', row.material_silk_pct],
   ].filter(([, pct]) => Number(pct) !== 0).map(([name, pct]) => (Number(pct) > 0 ? `${pct}% ${name}` : name));
   return [
     row.brand && !row.title.toLowerCase().includes(row.brand.toLowerCase()) ? row.brand : null,
@@ -72,7 +73,7 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
   if (productIds.length === 0) return { indexed: 0, duplicates: 0 };
   const rows = await env.DB.prepare(`
     SELECT id, platform_id, title, brand, description, color_primary, size_eu, price_chf_cents,
-      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_wool_pct, material_silk_pct
+      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct
     FROM products WHERE id IN (${productIds.map(() => '?').join(',')})
   `).bind(...productIds).all<ListingForEmbedding>();
   if (rows.results.length === 0) return { indexed: 0, duplicates: 0 };

@@ -57,6 +57,10 @@ describe('buildSearchQuery', () => {
     expect(buildSearchQuery({ excludedColors: ['none'] }).query).not.toContain('is_black');
   });
 
+  it('filters on the mohair column', () => {
+    expect(buildSearchQuery({ materials: ['mohair'] }).query).toContain('material_mohair_pct <> 0');
+  });
+
   it('filters price on the CHF column', () => {
     const { query, params } = buildSearchQuery({ maxPriceCents: 150000 });
     expect(query).toContain('price_chf_cents <= ?');
@@ -85,6 +89,15 @@ describe('calculateScores', () => {
   it('accepts size ranges', () => {
     expect(calculateScores({ ...confirmed, sizeEu: '50-52' }, filters).sizeScore).toBe(1);
     expect(calculateScores({ ...confirmed, sizeEu: '56' }, filters).sizeScore).toBe(0);
+  });
+
+  it('scores a stated mohair share', () => {
+    const mohair = calculateScores(
+      { materialMohairPct: 35, sizeEu: '52', lengthCm: 120, colorPrimary: 'Grey', isBlack: false, isCoat: true },
+      { materials: ['mohair'], targetSizeEu: '52', minLengthCm: 120 },
+    );
+    expect(mohair.materialScore).toBe(0.74);
+    expect(mohair.totalScore).toBeGreaterThan(0.8);
   });
 
   it('does not punish a single-fibre coat when several fibres are requested', () => {

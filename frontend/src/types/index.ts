@@ -7,6 +7,7 @@ export type MaterialType =
   | 'guanaco'
   | 'qiviut'
   | 'llama'
+  | 'mohair'
   | 'wool'
   | 'silk';
 
@@ -71,6 +72,7 @@ export interface Product {
   materialGuanacoPct?: number;
   materialQiviutPct?: number;
   materialLlamaPct?: number;
+  materialMohairPct?: number;
   materialVicunaPct: number;
   /** Vicuña read on a label of a listing whose seller never mentioned it. */
   vicunaHidden?: boolean;
