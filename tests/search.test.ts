@@ -57,6 +57,10 @@ describe('buildSearchQuery', () => {
     expect(buildSearchQuery({ excludedColors: ['none'] }).query).not.toContain('is_black');
   });
 
+  it('filters on the Milano Vice label flag', () => {
+    expect(buildSearchQuery({ styles: ['milano_vice'] }).query).toContain('milano_vice = 1');
+  });
+
   it('filters on the mohair column', () => {
     expect(buildSearchQuery({ materials: ['mohair'] }).query).toContain('material_mohair_pct <> 0');
   });

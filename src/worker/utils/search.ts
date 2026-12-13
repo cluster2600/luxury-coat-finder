@@ -80,6 +80,8 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   // Fur on the collar or inside (real fur; imitation is left out).
   if (styles.includes('fur')) conditions.push("(fur_collar = 1 OR fur_lining = 1) AND COALESCE(fur_kind, '') <> 'faux'");
   if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
+  // "G. Armani exclusive for MILANO VICE" boutique label read in the photos.
+  if (styles.includes('milano_vice')) conditions.push('milano_vice = 1');
 
   // Black is excluded by default; pass excludedColors=none to include everything.
   const excluded = filters.excludedColors?.length ? filters.excludedColors : ['black'];
