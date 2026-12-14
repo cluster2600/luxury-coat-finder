@@ -1,5 +1,5 @@
 import type { ProductData } from '../types';
-import { parseStoredPhotos, photoPath } from '../services/photos';
+import { parseStoredPhotos, photoPath, storedPhotoIndex } from '../services/photos';
 
 /**
  * D1 returns column names in snake_case (e.g. price_current_cents) while the
@@ -76,6 +76,8 @@ function normaliseRow(product: ProductData): Record<string, any> {
     furKind: read('furKind', 'fur_kind', null),
     enrichedAt: read('enrichedAt', 'enriched_at', null),
     storedPhotos: read('storedPhotos', 'stored_photos', null),
+    labelFacts: read('labelFacts', 'label_facts', null),
+    labelCheckedAt: read('labelCheckedAt', 'label_checked_at', null),
     duplicateOf: read('duplicateOf', 'duplicate_of', null),
 
     condition: p.condition ?? null,
@@ -114,6 +116,17 @@ function parseJsonArray(value: unknown): string[] {
   }
 }
 
+function parseJsonObject(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function formatProductResponse(product: ProductData): Record<string, any> {
   const p = normaliseRow(product);
 
@@ -139,7 +152,16 @@ export function formatProductResponse(product: ProductData): Record<string, any>
 
   const imageUrls = parseJsonArray(p.imageUrls);
   const storedPhotos = parseStoredPhotos(p.storedPhotos);
+  const labelFacts = parseJsonObject(p.labelFacts);
   const shipsTo = parseJsonArray(p.shipsTo);
+
+  // Displayed photos always go through /img (our R2 copies, fetched and stored
+  // on demand by servePhoto), so the browser never hotlinks a platform CDN —
+  // Vestiaire answers those with 403. Stored keys carry their source index
+  // (a failed photo 0 leaves a sparse list), so URLs use the real index.
+  const displayIndexes = storedPhotos.length > 0
+    ? storedPhotos.map((key, position) => storedPhotoIndex(key) ?? position)
+    : imageUrls.map((_, index) => index);
 
   const discount = p.priceOriginalCents && p.priceCurrentCents && p.priceOriginalCents > p.priceCurrentCents
     ? Math.round(((p.priceOriginalCents - p.priceCurrentCents) / p.priceOriginalCents) * 100)
@@ -203,10 +225,16 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     condition: p.condition,
     conditionNotes: p.conditionNotes,
 
-    // Our stored copies (R2 + Images) when present; the platform's URLs otherwise.
-    imageUrls: storedPhotos.length > 0 ? storedPhotos.map((_, index) => photoPath(p.id, index, 1200)) : imageUrls,
-    thumbnailUrl: storedPhotos.length > 0 ? photoPath(p.id, 0, 480) : p.thumbnailUrl,
-    sourceImageUrls: imageUrls,
+    // Our copies via /img (see displayIndexes above); platform URLs only as
+    // the frontend fallback when /img cannot produce the photo either.
+    imageUrls: displayIndexes.map(index => photoPath(p.id, index, 1200)),
+    thumbnailUrl: displayIndexes.length > 0
+      ? photoPath(p.id, displayIndexes[0], 480)
+      : (p.thumbnailUrl ? photoPath(p.id, 0, 480) : p.thumbnailUrl),
+    sourceImageUrls: imageUrls.length > 0 ? imageUrls : (p.thumbnailUrl ? [p.thumbnailUrl] : []),
+    // Text transcribed from the listing photos (labels and other legible text).
+    labelFacts,
+    labelCheckedAt: p.labelCheckedAt ?? null,
     duplicateOf: p.duplicateOf,
 
     sellerLocation: p.sellerLocation,

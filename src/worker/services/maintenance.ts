@@ -252,16 +252,21 @@ export async function runMaintenance(
   }
   summary.queuedStyle = styleChecks.results.length;
 
-  // 5c'''. Read the labels in the photos of enriched candidates (composition,
-  // size, brand) and correct the seller's text. Up to 3 vision calls each.
+  // 5c'''. Read the text in the photos of enriched candidates (labels first,
+  // then any other legible text) and correct the seller's text. Up to 3
+  // vision calls each. Listings checked before their photos were stored are
+  // queued once more: the check now reads our stored copies, which the
+  // platform CDN fetch it used before may have refused (Vestiaire 403).
   const labelChecks = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE label_checked_at IS NULL AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
+    WHERE (label_checked_at IS NULL
+        OR (photos_stored_at IS NOT NULL AND label_checked_at IS NOT NULL AND label_checked_at < photos_stored_at))
+      AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
       AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
       -- Black coats are included for Armani: the Milano Vice hunt found a
       -- dark coat whose boutique label only shows in a photo.
       AND (is_black = 0 OR LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%')
-      AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
+      AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)
     -- First Armani listings (Milano Vice label hunt), then the likeliest
     -- hidden vicuña: no fine fibre stated, in vicuña's natural browns or
     -- with no real brand (vintage, tailor-made). Then the listings already

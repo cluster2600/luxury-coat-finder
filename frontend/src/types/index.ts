@@ -130,6 +130,9 @@ export interface Product {
   thumbnailUrl: string | null;
   /** Platform CDN originals, used when a stored (/img) photo fails to load. */
   sourceImageUrls?: string[];
+  /** Text read from the listing photos (sewn-in labels and other legible text). */
+  labelFacts?: LabelFactsText | null;
+  labelCheckedAt?: string | null;
 
   sellerLocation: string | null;
   shipsTo: string[];
@@ -181,6 +184,17 @@ export interface ScrapeJob {
   startedAt?: string | null;
   completedAt?: string | null;
   durationMs?: number | null;
+}
+
+/** Text transcribed from a listing's photos by the label reader (Worker queue). */
+export interface LabelFactsText {
+  composition_text?: string | null;
+  size_text?: string | null;
+  brand_text?: string | null;
+  /** Every label transcription joined with " | ". */
+  text?: string | null;
+  /** 1-based photo numbers that showed a label. */
+  photos?: number[];
 }
 
 export interface UserPreferences {

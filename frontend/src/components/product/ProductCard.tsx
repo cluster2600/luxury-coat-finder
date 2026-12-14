@@ -3,6 +3,7 @@ import { Image } from 'lucide-react';
 import { Card, CardContent, CardFooter } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge, ScoreBadge } from '../ui/Badge';
+import { ProductImage } from './ProductImage';
 import {
   displayPrice,
   sourcePrice,
@@ -47,8 +48,6 @@ export const ProductCard = ({
   onClick,
   variant = 'default',
 }: ProductCardProps) => {
-  const [imageError, setImageError] = useState(false);
-  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -74,13 +73,6 @@ export const ProductCard = ({
   const discount = product.priceOriginalCents && product.priceCurrentCents
     ? Math.round(((product.priceOriginalCents - product.priceCurrentCents) / product.priceOriginalCents) * 100)
     : 0;
-
-  const imageUrl = fallbackSrc || product.thumbnailUrl || product.imageUrls?.[0] || '/placeholder-coat.svg';
-  const handleImageError = () => {
-    const source = product.sourceImageUrls?.[0];
-    if (source && source !== imageUrl) setFallbackSrc(source);
-    else setImageError(true);
-  };
 
   const heart = canSave && (
     <Button
@@ -109,19 +101,15 @@ export const ProductCard = ({
         role="listitem"
       >
         <div className="relative w-20 h-20 flex-shrink-0 rounded-lg overflow-hidden bg-luxury-100">
-          {!imageError ? (
-            <img
-              src={imageUrl}
-              alt={product.title}
-              className="w-full h-full object-cover"
-              onError={handleImageError}
-              loading="lazy"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center bg-luxury-100">
-              <Image className="w-8 h-8 text-luxury-400" />
-            </div>
-          )}
+          <ProductImage
+            product={product}
+            className="w-full h-full object-cover"
+            fallback={(
+              <div className="w-full h-full flex items-center justify-center bg-luxury-100">
+                <Image className="w-8 h-8 text-luxury-400" />
+              </div>
+            )}
+          />
           {discount > 0 && (
             <Badge variant="danger" size="sm" className="absolute top-1 left-1">
               -{discount}%
@@ -164,19 +152,15 @@ export const ProductCard = ({
       role="listitem"
     >
       <div className="relative aspect-[3/4] overflow-hidden rounded-t-xl bg-luxury-100">
-        {!imageError ? (
-          <img
-            src={imageUrl}
-            alt={product.title}
-            className={cn('w-full h-full object-cover transition-transform duration-500', hovered && 'scale-105')}
-            onError={handleImageError}
-            loading="lazy"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-luxury-100">
-            <Image className="w-16 h-16 text-luxury-300" />
-          </div>
-        )}
+        <ProductImage
+          product={product}
+          className={cn('w-full h-full object-cover transition-transform duration-500', hovered && 'scale-105')}
+          fallback={(
+            <div className="w-full h-full flex items-center justify-center bg-luxury-100">
+              <Image className="w-16 h-16 text-luxury-300" />
+            </div>
+          )}
+        />
 
         <div className="absolute top-3 left-3 right-3 flex flex-col gap-1.5">
           <div className="flex justify-between">

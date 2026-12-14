@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import { servePhoto } from '../src/worker/services/photos';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { servePhoto, storedPhotoIndex } from '../src/worker/services/photos';
+import { formatProductResponse } from '../src/worker/utils/format';
 
 const ORIGINAL = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
-function fakeEnv({ transformFails = false, objectMissing = false } = {}) {
+function fakeEnv({ transformFails = false, objectMissing = false, heal = false } = {}) {
   const object = objectMissing
     ? null
     : {
@@ -11,8 +12,8 @@ function fakeEnv({ transformFails = false, objectMissing = false } = {}) {
         httpMetadata: { contentType: 'image/jpeg' },
         arrayBuffer: async () => ORIGINAL.slice().buffer,
       };
-  return {
-    PHOTOS: { get: vi.fn(async () => object) },
+  const env: Record<string, unknown> = {
+    PHOTOS: { get: vi.fn(async () => object), put: vi.fn(async () => undefined) },
     IMAGES: {
       input: () => ({
         transform: () => ({
@@ -28,7 +29,22 @@ function fakeEnv({ transformFails = false, objectMissing = false } = {}) {
         }),
       }),
     },
-  } as any;
+  };
+  if (heal) {
+    env.DB = {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => ({
+            image_urls: JSON.stringify(['https://cdn.example/coat.jpg']),
+            thumbnail_url: null,
+            stored_photos: null,
+          }),
+          run: async () => ({ meta: { changes: 1 } }),
+        }),
+      }),
+    };
+  }
+  return env as any;
 }
 
 const ctx = { waitUntil: () => {} } as any;
@@ -54,5 +70,86 @@ describe('servePhoto', () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
     const res = await servePhoto(req(), fakeEnv({ objectMissing: true }), ctx);
     expect(res.status).toBe(404);
+  });
+
+  it('still serves when the cache lookup throws', async () => {
+    (globalThis as any).caches = {
+      default: {
+        match: async () => { throw new Error('cache boom'); },
+        put: async () => {},
+      },
+    };
+    const res = await servePhoto(req(), fakeEnv(), ctx);
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
+  });
+
+  it('still serves without an execution context', async () => {
+    (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    const res = await servePhoto(req(), fakeEnv(), undefined as any);
+    expect(res.status).toBe(200);
+  });
+
+  it('fetches and stores the source photo when R2 has no copy', async () => {
+    (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(ORIGINAL.slice().buffer, {
+      headers: { 'Content-Type': 'image/jpeg' },
+    })));
+    const env = fakeEnv({ objectMissing: true, heal: true });
+    const res = await servePhoto(req(), env, ctx);
+    expect(res.status).toBe(200);
+    expect(env.PHOTOS.put).toHaveBeenCalledWith(
+      'photos/grailed:1/0',
+      expect.anything(),
+      expect.objectContaining({ httpMetadata: { contentType: 'image/jpeg' } }),
+    );
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('storedPhotoIndex', () => {
+  it('reads the source index from a stored key', () => {
+    expect(storedPhotoIndex('photos/vestiaire:9/2')).toBe(2);
+    expect(storedPhotoIndex('photos/vestiaire:9/0')).toBe(0);
+    expect(storedPhotoIndex('photos/vestiaire:9')).toBeNull();
+  });
+});
+
+describe('formatProductResponse image URLs', () => {
+  it('uses the real index of sparse stored photos', () => {
+    const out = formatProductResponse({
+      id: 'vestiaire:9',
+      stored_photos: JSON.stringify(['photos/vestiaire:9/2']),
+      image_urls: JSON.stringify(['https://img/0', 'https://img/1', 'https://img/2']),
+      thumbnail_url: 'https://img/0',
+    } as any);
+    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=4']);
+    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=4');
+    expect(out.sourceImageUrls[0]).toBe('https://img/0');
+  });
+
+  it('routes unstored listings through /img by source index', () => {
+    const out = formatProductResponse({
+      id: 'grailed:1',
+      stored_photos: null,
+      image_urls: JSON.stringify(['https://img/0', 'https://img/1']),
+      thumbnail_url: 'https://img/0',
+    } as any);
+    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=4');
+    expect(out.imageUrls).toEqual([
+      '/img/grailed%3A1/0?w=1200&v=4',
+      '/img/grailed%3A1/1?w=1200&v=4',
+    ]);
+  });
+
+  it('exposes the text read from the photos', () => {
+    const out = formatProductResponse({
+      id: 'grailed:1',
+      label_facts: JSON.stringify({ composition_text: '100% cashmere', size_text: 'IT 52', brand_text: 'Kiton', text: 'IT 52', photos: [1] }),
+    } as any);
+    expect(out.labelFacts).toEqual({ composition_text: '100% cashmere', size_text: 'IT 52', brand_text: 'Kiton', text: 'IT 52', photos: [1] });
   });
 });

@@ -14,7 +14,18 @@ export const photoKey = (productId: string, index: number) => `photos/${productI
 export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
   // if broken photos ever get cached again (v3: /img returned 500s).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=3`;
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=4`;
+
+/**
+ * The source-photo index encoded at the end of a stored key
+ * (`photos/<id>/<index>`). Storing is per-index, so a failed photo 0 leaves a
+ * sparse list like `["photos/<id>/1"]` — URLs must use the real index, not
+ * the position in the stored list.
+ */
+export function storedPhotoIndex(key: string): number | null {
+  const match = /\/(\d+)$/.exec(key);
+  return match ? Number(match[1]) : null;
+}
 
 /** Ask the source CDN for a large rendition where its URL format allows it. */
 export function largeImageUrl(url: string): string {
@@ -40,20 +51,48 @@ export function parseStoredPhotos(value: unknown): string[] {
   }
 }
 
+/**
+ * Fetches one listing photo, asking the CDN for a large rendition first and
+ * falling back to the URL as scraped. Null when neither yields an image.
+ */
+export async function fetchPhotoBytes(
+  source: string,
+  maxBytes = MAX_PHOTO_BYTES,
+  init?: RequestInit,
+): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+  let large = source;
+  try {
+    large = largeImageUrl(source);
+  } catch {
+    large = source;
+  }
+  for (const url of [...new Set([large, source])]) {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
+        ...(init ?? {}),
+      } as RequestInit);
+      const type = (response.headers.get('content-type') || '').split(';')[0];
+      if (!response.ok || !type.startsWith('image/')) continue;
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) continue;
+      return { bytes, type };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 /** Copies up to MAX_STORED_PHOTOS of a listing's photos into R2. Returns the stored keys. */
 export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string, sourceUrls: string[]): Promise<string[]> {
   const keys: string[] = [];
   for (const [index, source] of sourceUrls.slice(0, MAX_STORED_PHOTOS).entries()) {
     try {
-      const response = await fetch(largeImageUrl(source), {
-        headers: { Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
-      });
-      const type = (response.headers.get('content-type') || '').split(';')[0];
-      if (!response.ok || !type.startsWith('image/')) continue;
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength === 0 || bytes.byteLength > MAX_PHOTO_BYTES) continue;
+      const fetched = await fetchPhotoBytes(source);
+      if (!fetched) continue;
       const key = photoKey(productId, index);
-      await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: type }, customMetadata: { source } });
+      await env.PHOTOS.put(key, fetched.bytes, { httpMetadata: { contentType: fetched.type }, customMetadata: { source } });
       keys.push(key);
     } catch (error) {
       console.warn(`Photo ${index} of ${productId} not stored:`, error);
@@ -78,6 +117,38 @@ export async function storePhotosForProduct(env: Pick<Env, 'PHOTOS' | 'DB'>, pro
   return (await storePhotos(env, productId, sources)).length;
 }
 
+function toDataUri(bytes: Uint8Array, type: string): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(binary)}`;
+}
+
+/**
+ * One stored photo as a JPEG data URI capped at `width` px, for a vision
+ * model. Resizing is best-effort: on failure the stored original is used.
+ */
+export async function storedPhotoDataUri(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, key: string, width = 512): Promise<string | null> {
+  const object = await env.PHOTOS.get(key).catch(() => null);
+  if (!object) return null;
+  const type = object.httpMetadata?.contentType ?? 'image/jpeg';
+  let original: Uint8Array<ArrayBuffer>;
+  try {
+    original = new Uint8Array(await object.arrayBuffer());
+  } catch {
+    return null;
+  }
+  try {
+    const result = await env.IMAGES.input(new Blob([original], { type }) as any)
+      .transform({ width, height: width, fit: 'scale-down' })
+      .output({ format: 'image/jpeg', quality: 80 });
+    return toDataUri(new Uint8Array(await result.response().arrayBuffer()), 'image/jpeg');
+  } catch {
+    // Resizing failed (e.g. Images transform unavailable): the vision model
+    // can read the stored original instead of getting no photo at all.
+    return toDataUri(original, type);
+  }
+}
+
 /**
  * Small JPEG renditions (max 512 px) of the stored photos, as data URIs for
  * the vision model. Empty when nothing is stored.
@@ -85,69 +156,136 @@ export async function storePhotosForProduct(env: Pick<Env, 'PHOTOS' | 'DB'>, pro
 export async function storedPhotoDataUris(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, keys: string[], limit = 2): Promise<string[]> {
   const uris: string[] = [];
   for (const key of keys.slice(0, limit)) {
-    const object = await env.PHOTOS.get(key);
-    if (!object) continue;
-    const original = new Uint8Array(await object.arrayBuffer());
-    const toDataUri = (bytes: Uint8Array, type: string) => {
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return `data:${type};base64,${btoa(binary)}`;
-    };
-    try {
-      const result = await env.IMAGES.input(new Blob([original], { type: object.httpMetadata?.contentType ?? 'image/jpeg' }) as any)
-        .transform({ width: 512, height: 512, fit: 'scale-down' })
-        .output({ format: 'image/jpeg', quality: 80 });
-      uris.push(toDataUri(new Uint8Array(await result.response().arrayBuffer()), 'image/jpeg'));
-    } catch {
-      // Resizing failed (e.g. Images transform unavailable): the vision model
-      // can read the stored original instead of getting no photo at all.
-      uris.push(toDataUri(original, object.httpMetadata?.contentType ?? 'image/jpeg'));
-    }
+    const uri = await storedPhotoDataUri(env, key);
+    if (uri) uris.push(uri);
   }
   return uris;
 }
 
+/**
+ * On-demand backfill for one photo: when R2 has no copy (the listing was
+ * never queued for photo storage, or that index failed to store), fetch the
+ * platform URL, keep our copy in R2, and hand back the bytes to serve. This
+ * is what lets every /img URL resolve even before the photos queue catches
+ * up — browsers never have to hotlink a platform CDN (Vestiaire 403s those).
+ */
+async function fetchAndStorePhoto(
+  env: Pick<Env, 'PHOTOS' | 'DB'>,
+  productId: string,
+  index: number,
+): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+  if (!env.DB) return null;
+  const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?')
+    .bind(productId)
+    .first<{ image_urls: string | null; thumbnail_url: string | null; stored_photos: string | null }>()
+    .catch(() => null);
+  if (!row) return null;
+  const sources = parseStoredPhotos(row.image_urls);
+  const source = sources[index] || (index === 0 ? row.thumbnail_url : null);
+  if (!source) return null;
+  const fetched = await fetchPhotoBytes(source);
+  if (!fetched) return null;
+  const key = photoKey(productId, index);
+  try {
+    await env.PHOTOS.put(key, fetched.bytes, { httpMetadata: { contentType: fetched.type }, customMetadata: { source } });
+  } catch {
+    // Serving the fetched bytes still beats a broken image; storing is a bonus.
+    return fetched;
+  }
+  try {
+    const keys = parseStoredPhotos(row.stored_photos);
+    if (!keys.includes(key)) keys.push(key);
+    const sorted = keys.sort((a, b) => (storedPhotoIndex(a) ?? 0) - (storedPhotoIndex(b) ?? 0));
+    await env.DB.prepare('UPDATE products SET stored_photos = ?, photos_stored_at = ? WHERE id = ?')
+      .bind(JSON.stringify(sorted), new Date().toISOString(), productId)
+      .run();
+  } catch {
+    // The photo is stored and served; the DB list catches up next backfill.
+  }
+  return fetched;
+}
+
 /** GET /img/:productId/:index?w= — a stored photo, resized to WebP and cached for a week. */
-export async function servePhoto(request: Request, env: Pick<Env, 'PHOTOS' | 'IMAGES'>, ctx: ExecutionContext): Promise<Response> {
+export async function servePhoto(
+  request: Request,
+  env: Pick<Env, 'PHOTOS' | 'IMAGES' | 'DB'>,
+  ctx?: ExecutionContext,
+): Promise<Response> {
   const url = new URL(request.url);
-  const match = url.pathname.match(/^\/img\/([^/]+)\/(\d)$/);
+  const match = url.pathname.match(/^\/img\/([^/]+)\/(\d+)$/);
   if (!match) return new Response('Not found', { status: 404 });
-  const productId = decodeURIComponent(match[1]);
+  let productId: string;
+  try {
+    productId = decodeURIComponent(match[1]);
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
   const index = Number(match[2]);
   const width = Math.min(Math.max(Number(url.searchParams.get('w')) || 480, 64), 1600);
 
-  const cache = (caches as any).default as Cache;
-  const cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
-  const cached = await cache.match(cacheKey);
-  // A cached response has immutable headers; copy it so middleware (secureHeaders)
-  // can add its own. Returning it as-is made every repeat view of a photo a 500.
-  if (cached) return new Response(cached.body, cached);
+  // The cache is an optimisation only: any cache failure falls through to R2.
+  let cache: Cache | undefined;
+  let cacheKey: Request | undefined;
+  try {
+    cache = (caches as any)?.default as Cache | undefined;
+    cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
+    const cached = cache ? await cache.match(cacheKey) : null;
+    // A cached response has immutable headers; copy it so middleware (secureHeaders)
+    // can add its own. Returning it as-is made every repeat view of a photo a 500.
+    if (cached) return new Response(cached.body, cached);
+  } catch {
+    cache = undefined;
+    cacheKey = undefined;
+  }
 
-  const object = await env.PHOTOS.get(photoKey(productId, index));
-  if (!object) return new Response('Not found', { status: 404 });
+  let bytes: ArrayBuffer | null = null;
+  let type = 'image/jpeg';
+  const object = await env.PHOTOS.get(photoKey(productId, index)).catch(() => null);
+  if (object) {
+    type = object.httpMetadata?.contentType ?? 'image/jpeg';
+    try {
+      bytes = await object.arrayBuffer();
+    } catch {
+      bytes = null;
+    }
+  }
+  if (!bytes || bytes.byteLength === 0) {
+    const healed = await fetchAndStorePhoto(env, productId, index).catch(() => null);
+    if (!healed) return new Response('Not found', { status: 404 });
+    bytes = healed.bytes;
+    type = healed.type;
+  }
 
   const headers = {
     'Cache-Control': 'public, max-age=604800, immutable',
-    'Content-Type': object.httpMetadata?.contentType ?? 'image/jpeg',
+    'Content-Type': type,
   };
   try {
-    const bytes = await object.arrayBuffer();
-    const result = await env.IMAGES.input(new Blob([bytes], { type: headers['Content-Type'] }) as any)
+    const result = await env.IMAGES.input(new Blob([bytes], { type }) as any)
       .transform({ width, fit: 'scale-down' })
       .output({ format: 'image/webp', quality: 82 });
-    const transformed = result.response({ headers }) as unknown as Response;
+    const transformed = result.response({ headers: { ...headers, 'Content-Type': 'image/webp' } }) as unknown as Response;
     // Copy so downstream middleware (secureHeaders) can set headers: responses
     // from the Images binding can carry immutable headers, and returning one
     // as-is made /img answer 500 for every stored photo.
     const response = new Response(transformed.body, transformed);
-    ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => undefined));
+    if (cache && cacheKey) {
+      const put = cache.put(cacheKey, response.clone()).catch(() => undefined);
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        try {
+          ctx.waitUntil(put);
+        } catch {
+          await put;
+        }
+      } else {
+        await put;
+      }
+    }
     return response;
   } catch (error) {
     // Resizing is an optimisation, never a reason to break the photo: serve
     // the stored original when the transform (or cache) fails.
     console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, error);
-    const bytes = await object.arrayBuffer().catch(() => null);
-    if (!bytes) return new Response('Not found', { status: 404 });
     return new Response(bytes, { headers });
   }
 }

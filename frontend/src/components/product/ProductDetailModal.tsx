@@ -5,6 +5,7 @@ import { ExternalLink, Heart, Package, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { ConfirmationBadges } from './ProductCard';
+import { ProductImage } from './ProductImage';
 import { api } from '../../utils/api';
 import { displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
 import { useOwner } from '../../hooks/useOwner';
@@ -18,12 +19,20 @@ interface Props {
 export const ProductDetailModal = ({ product, onClose }: Props) => {
   const owner = useOwner();
   const [history, setHistory] = useState<Array<{ price_cents: number; currency: string; recorded_at: string }>>([]);
-  const [imgFallback, setImgFallback] = useState(false);
   const [busy, setBusy] = useState(false);
   const isSaved = owner.savedIds.has(product.id);
   const materialLabels = getMaterialLabels(product);
   const source = sourcePrice(product);
   const platformName = product.platform?.displayName || product.platformId;
+
+  // Text transcribed from the listing photos. The joined transcription
+  // repeats the dedicated fields, so only its extra pieces are listed apart.
+  const labelFacts = product.labelFacts;
+  const labelFieldValues = [labelFacts?.composition_text, labelFacts?.size_text, labelFacts?.brand_text].filter(Boolean) as string[];
+  const labelTextLines = (labelFacts?.text || '')
+    .split(' | ')
+    .map(line => line.trim())
+    .filter(line => line && !labelFieldValues.includes(line));
 
   useEffect(() => {
     let cancelled = false;
@@ -64,18 +73,16 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
         <div className="flex flex-col md:flex-row">
           <div className="relative md:w-1/2">
             <div className="aspect-[3/4] bg-luxury-100">
-              {product.imageUrls?.[0] || product.thumbnailUrl ? (
-                <img
-                  src={imgFallback ? (product.sourceImageUrls?.[0] || '') : (product.imageUrls?.[0] || product.thumbnailUrl || '')}
-                  alt={product.title}
-                  className="h-full w-full object-cover"
-                  onError={() => { if (!imgFallback && product.sourceImageUrls?.[0]) setImgFallback(true); }}
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center">
-                  <Package className="h-12 w-12 text-luxury-300" />
-                </div>
-              )}
+              <ProductImage
+                product={product}
+                eager
+                className="h-full w-full object-cover"
+                fallback={(
+                  <div className="flex h-full items-center justify-center">
+                    <Package className="h-12 w-12 text-luxury-300" />
+                  </div>
+                )}
+              />
             </div>
           </div>
 
@@ -115,6 +122,21 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                 <div className="flex flex-wrap gap-2">
                   {materialLabels.map(label => (
                     <Badge key={label} variant="material">{label}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelTextLines.length > 0) && (
+              <div className="mb-6 border-t border-luxury-200 pt-6">
+                <h3 className="mb-1 text-sm font-medium text-luxury-700">Text read from photos</h3>
+                <p className="mb-3 text-xs text-luxury-500">Transcribed from the listing photos — sewn-in labels first, then any other legible text.</p>
+                <div className="space-y-2 text-sm text-luxury-700">
+                  {labelFacts?.brand_text && <p><span className="font-medium text-luxury-900">Brand label:</span> {labelFacts.brand_text}</p>}
+                  {labelFacts?.composition_text && <p><span className="font-medium text-luxury-900">Composition label:</span> {labelFacts.composition_text}</p>}
+                  {labelFacts?.size_text && <p><span className="font-medium text-luxury-900">Size label:</span> {labelFacts.size_text}</p>}
+                  {labelTextLines.map((line, i) => (
+                    <p key={i} className="break-words">{line}</p>
                   ))}
                 </div>
               </div>

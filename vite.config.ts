@@ -22,6 +22,8 @@ export default defineConfig({
     // Forward API calls to `wrangler dev` (default port 8787).
     proxy: {
       '/api': 'http://localhost:8787',
+      // Stored listing photos are served by the Worker too (/img/<id>/<n>).
+      '/img': 'http://localhost:8787',
     },
   },
   css: {

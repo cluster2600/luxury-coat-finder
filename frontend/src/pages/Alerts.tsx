@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bell, CheckCheck, Loader2, Sparkles, TrendingDown, Tag } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { ProductDetailModal } from '../components/product/ProductDetailModal';
+import { ProductImage } from '../components/product/ProductImage';
 import { SignedOutNotice } from '../components/layout/SignedOutNotice';
 import { useOwner } from '../hooks/useOwner';
 import { api } from '../utils/api';
@@ -111,9 +112,7 @@ export const Alerts = () => {
                       onClick={() => setSelected(alert.product)}
                       className="mt-2 flex items-center gap-3 text-left"
                     >
-                      {alert.product.thumbnailUrl && (
-                        <img src={alert.product.thumbnailUrl} alt="" className="h-14 w-12 rounded object-cover" loading="lazy" />
-                      )}
+                      <ProductImage product={alert.product} alt="" className="h-14 w-12 rounded object-cover" />
                       <span className="text-sm">
                         <span className="block font-medium text-luxury-900 hover:text-luxury-700">{alert.product.title}</span>
                         <span className="text-luxury-500">{displayPrice(alert.product)}</span>
