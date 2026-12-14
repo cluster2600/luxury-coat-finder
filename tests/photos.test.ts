@@ -10,6 +10,7 @@ function fakeEnv({ transformFails = false, objectMissing = false, heal = false }
     : {
         body: new ReadableStream(),
         httpMetadata: { contentType: 'image/jpeg' },
+        customMetadata: { source: 'https://cdn.example/coat.jpg' },
         arrayBuffer: async () => ORIGINAL.slice().buffer,
       };
   const env: Record<string, unknown> = {
@@ -99,11 +100,19 @@ describe('servePhoto', () => {
     expect(res.status).toBe(200);
   });
 
-  it('raw requests serve the stored original without transforming', async () => {
+  it('serves the stored original without fetching when no source is known', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
     const fetchMock = vi.fn(async () => { throw new Error('must not fetch'); });
     vi.stubGlobal('fetch', fetchMock);
-    const res = await servePhoto(new Request('https://example.com/img/grailed%3A1/0?raw=1'), fakeEnv(), ctx);
+    const env = {
+      PHOTOS: {
+        get: async () => ({
+          httpMetadata: { contentType: 'image/jpeg' },
+          arrayBuffer: async () => ORIGINAL.slice().buffer,
+        }),
+      },
+    } as any;
+    const res = await servePhoto(req(), env, ctx);
     expect(res.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(ORIGINAL);
@@ -160,8 +169,8 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1', 'https://img/2']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=6']);
-    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=6');
+    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=7']);
+    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=7');
     expect(out.sourceImageUrls[0]).toBe('https://img/0');
   });
 
@@ -172,10 +181,10 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=6');
+    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=7');
     expect(out.imageUrls).toEqual([
-      '/img/grailed%3A1/0?w=1200&v=6',
-      '/img/grailed%3A1/1?w=1200&v=6',
+      '/img/grailed%3A1/0?w=1200&v=7',
+      '/img/grailed%3A1/1?w=1200&v=7',
     ]);
   });
 

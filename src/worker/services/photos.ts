@@ -14,10 +14,9 @@ export const photoKey = (productId: string, index: number) => `photos/${productI
 export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
   // if broken photos ever get cached again (v3: /img returned 500s;
-  // v5: grailed photos served as unresized JPEGs because the stored
-  // content type disagreed with the actual bytes;
-  // v6: Images input must be a ReadableStream, not a Blob).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=6`;
+  // v5-v6: photos served unresized — the Images binding needs a paid
+  // subscription and Blob inputs fail; v7 resizes via fetch cf.image).
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=7`;
 
 /**
  * The source-photo index encoded at the end of a stored key
@@ -198,7 +197,7 @@ async function fetchAndStorePhoto(
   env: Pick<Env, 'PHOTOS' | 'DB'>,
   productId: string,
   index: number,
-): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+): Promise<{ bytes: ArrayBuffer; type: string; source: string } | null> {
   if (!env.DB) return null;
   const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?')
     .bind(productId)
@@ -215,7 +214,7 @@ async function fetchAndStorePhoto(
     await env.PHOTOS.put(key, fetched.bytes, { httpMetadata: { contentType: fetched.type }, customMetadata: { source } });
   } catch {
     // Serving the fetched bytes still beats a broken image; storing is a bonus.
-    return fetched;
+    return { ...fetched, source };
   }
   try {
     const keys = parseStoredPhotos(row.stored_photos);
@@ -227,7 +226,7 @@ async function fetchAndStorePhoto(
   } catch {
     // The photo is stored and served; the DB list catches up next backfill.
   }
-  return fetched;
+  return { ...fetched, source };
 }
 
 /** GET /img/:productId/:index?w= — a stored photo, resized to WebP and cached for a week. */
@@ -247,31 +246,29 @@ export async function servePhoto(
   }
   const index = Number(match[2]);
   const width = Math.min(Math.max(Number(url.searchParams.get('w')) || 480, 64), 1600);
-  // Internal raw fetch (see transform below): original bytes, no resizing.
-  const isRaw = url.searchParams.get('raw') === '1';
 
   // The cache is an optimisation only: any cache failure falls through to R2.
   let cache: Cache | undefined;
   let cacheKey: Request | undefined;
-  if (!isRaw) {
-    try {
-      cache = (caches as any)?.default as Cache | undefined;
-      cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
-      const cached = cache ? await cache.match(cacheKey) : null;
-      // A cached response has immutable headers; copy it so middleware (secureHeaders)
-      // can add its own. Returning it as-is made every repeat view of a photo a 500.
-      if (cached) return new Response(cached.body, cached);
-    } catch {
-      cache = undefined;
-      cacheKey = undefined;
-    }
+  try {
+    cache = (caches as any)?.default as Cache | undefined;
+    cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
+    const cached = cache ? await cache.match(cacheKey) : null;
+    // A cached response has immutable headers; copy it so middleware (secureHeaders)
+    // can add its own. Returning it as-is made every repeat view of a photo a 500.
+    if (cached) return new Response(cached.body, cached);
+  } catch {
+    cache = undefined;
+    cacheKey = undefined;
   }
 
   let bytes: ArrayBuffer | null = null;
   let type = 'image/jpeg';
+  let source: string | undefined;
   const object = await env.PHOTOS.get(photoKey(productId, index)).catch(() => null);
   if (object) {
     type = object.httpMetadata?.contentType ?? 'image/jpeg';
+    source = object.customMetadata?.source || undefined;
     try {
       bytes = await object.arrayBuffer();
     } catch {
@@ -283,33 +280,33 @@ export async function servePhoto(
     if (!healed) return new Response('Not found', { status: 404 });
     bytes = healed.bytes;
     type = healed.type;
+    source = healed.source;
   }
 
   // The stored content type can disagree with the actual bytes (older copies
   // took the CDN header at face value); the sniffed type is the truth.
   const sniffed = sniffImageType(new Uint8Array(bytes));
-  const originalType = sniffed ?? type;
-  if (isRaw) {
-    return new Response(bytes, {
-      headers: { 'Cache-Control': 'no-store', 'Content-Type': originalType },
-    });
-  }
-
   const headers = {
     'Cache-Control': 'public, max-age=604800, immutable',
-    'Content-Type': originalType,
+    'Content-Type': sniffed ?? type,
   };
 
   // Resize via the fetch cf.image transform path: the IMAGES *binding*
   // requires a paid Images subscription (every transform threw here, so
   // photos were silently served at full size), while cf.image on a fetch
-  // subrequest works on the free tier (unique-transform allowance; beyond
-  // it we simply fall back to the original). The raw self-fetch above is
-  // the untransformed source; responses are copied because downstream
-  // middleware (secureHeaders) cannot mutate origin-immutable headers.
+  // subrequest to the platform CDN works on the free tier (unique-
+  // transform allowance; beyond it we fall back to the stored original).
+  // Responses are copied because downstream middleware (secureHeaders)
+  // cannot mutate origin-immutable headers.
   try {
-    const rawUrl = `${url.origin}/img/${encodeURIComponent(productId)}/${index}?raw=1`;
-    const transformed = await fetch(rawUrl, {
+    if (!source) throw new Error('no source URL to transform');
+    let transformUrl = source;
+    try {
+      transformUrl = largeImageUrl(source);
+    } catch {
+      transformUrl = source;
+    }
+    const transformed = await fetch(transformUrl, {
       cf: { image: { width, fit: 'scale-down', format: 'webp', quality: 82 } },
     } as RequestInit);
     const transformedType = transformed.headers.get('content-type') || '';
