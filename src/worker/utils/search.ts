@@ -56,12 +56,13 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
 
   if (filters.q) {
     const like = `%${filters.q}%`;
-    // Word matches, plus listings whose meaning matches (Vectorize), capped by
-    // D1's bound-parameter limit.
+    // Word matches (including the text read from listing photos, so a label
+    // transcription like "Milano Vice" is findable), plus listings whose
+    // meaning matches (Vectorize), capped by D1's bound-parameter limit.
     const semantic = [...(filters.semanticIds?.keys() ?? [])].slice(0, 80);
     const semanticClause = semantic.length ? ` OR id IN (${semantic.map(() => '?').join(',')})` : '';
-    conditions.push(`(title LIKE ? OR brand LIKE ? OR description LIKE ?${semanticClause})`);
-    params.push(like, like, like, ...semantic);
+    conditions.push(`(title LIKE ? OR brand LIKE ? OR description LIKE ? OR label_facts LIKE ?${semanticClause})`);
+    params.push(like, like, like, like, ...semantic);
   }
 
   if (filters.materials?.length) {
@@ -82,6 +83,13 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
   // "G. Armani exclusive for MILANO VICE" boutique label read in the photos.
   if (styles.includes('milano_vice')) conditions.push('milano_vice = 1');
+  // Seller mislabeled the listing: the label read in the photos corrected
+  // composition, size, brand/gender, or revealed hidden vicuña.
+  if (styles.includes('mislabeled')) {
+    conditions.push(`json_valid(label_corrections) AND EXISTS (
+      SELECT 1 FROM json_each(label_corrections) AS lc
+      WHERE json_extract(lc.value, '$.field') IN ('materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden'))`);
+  }
 
   // Black is excluded by default; pass excludedColors=none to include everything.
   const excluded = filters.excludedColors?.length ? filters.excludedColors : ['black'];

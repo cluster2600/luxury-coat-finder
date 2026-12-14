@@ -7,7 +7,7 @@ import { Badge } from '../ui/Badge';
 import { ConfirmationBadges, MislabeledBadge } from './ProductCard';
 import { ProductImage } from './ProductImage';
 import { api } from '../../utils/api';
-import { displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
+import { cn, displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
 import { useOwner } from '../../hooks/useOwner';
 import type { Product } from '../../types';
 
@@ -20,6 +20,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
   const owner = useOwner();
   const [history, setHistory] = useState<Array<{ price_cents: number; currency: string; recorded_at: string }>>([]);
   const [busy, setBusy] = useState(false);
+  const [photoIndex, setPhotoIndex] = useState(0);
   const isSaved = owner.savedIds.has(product.id);
   const materialLabels = getMaterialLabels(product);
   const source = sourcePrice(product);
@@ -34,12 +35,27 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
     .map(line => line.trim())
     .filter(line => line && !labelFieldValues.includes(line));
 
+  // Photo gallery: each displayed photo with its own fallback chain
+  // (our /img copy first, then that photo's platform original).
+  const galleryUrls = product.imageUrls?.length ? product.imageUrls : (product.sourceImageUrls ?? []);
+  const activePhoto = galleryUrls.length > 0 ? Math.min(photoIndex, galleryUrls.length - 1) : 0;
+  const photoProduct = (index: number): Product => ({
+    ...product,
+    thumbnailUrl: galleryUrls[index] ?? null,
+    imageUrls: galleryUrls[index] ? [galleryUrls[index]] : [],
+    sourceImageUrls: product.sourceImageUrls?.[index] ? [product.sourceImageUrls[index]] : [],
+  });
+
   useEffect(() => {
     let cancelled = false;
     api.getPriceHistory(product.id).then(res => {
       if (!cancelled && Array.isArray(res.data)) setHistory(res.data);
     });
     return () => { cancelled = true; };
+  }, [product.id]);
+
+  useEffect(() => {
+    setPhotoIndex(0);
   }, [product.id]);
 
   useEffect(() => {
@@ -74,7 +90,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
           <div className="relative md:w-1/2">
             <div className="aspect-[3/4] bg-luxury-100">
               <ProductImage
-                product={product}
+                product={photoProduct(activePhoto)}
                 eager
                 className="h-full w-full object-cover"
                 fallback={(
@@ -84,6 +100,34 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                 )}
               />
             </div>
+            {galleryUrls.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto bg-white p-3" aria-label="Listing photos">
+                {galleryUrls.map((url, i) => (
+                  <button
+                    key={`${url}-${i}`}
+                    type="button"
+                    onClick={() => setPhotoIndex(i)}
+                    aria-label={`Photo ${i + 1}`}
+                    aria-pressed={i === activePhoto}
+                    className={cn(
+                      'h-16 w-12 flex-shrink-0 overflow-hidden rounded-md',
+                      i === activePhoto ? 'ring-2 ring-luxury-800' : 'opacity-60 hover:opacity-100',
+                    )}
+                  >
+                    <ProductImage
+                      product={photoProduct(i)}
+                      alt=""
+                      className="h-full w-full object-cover"
+                      fallback={(
+                        <div className="flex h-full w-full items-center justify-center bg-luxury-100">
+                          <Package className="h-4 w-4 text-luxury-300" />
+                        </div>
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="overflow-y-auto p-6 md:w-1/2 md:p-8">

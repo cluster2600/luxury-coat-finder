@@ -156,6 +156,8 @@ scrapeRoute.post('/detail', zValidator('json', z.object({
 scrapeRoute.post('/run', zValidator('json', z.object({
   platforms: z.array(z.string()).max(10).optional(),
   queries: z.array(z.string().min(1).max(100)).max(20).optional(),
+  // Bulk-backfill the whole Vinted men's Coats category (pages until empty, max 500).
+  vintedCategoryPages: z.number().int().min(0).max(500).optional(),
 }).optional()), async (c) => {
   const body = c.req.valid('json') ?? {};
   const instance = await c.env.SCRAPE_RUN.create({ params: { reason: 'manual', ...body } });

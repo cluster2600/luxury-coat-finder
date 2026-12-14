@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { servePhoto, storedPhotoIndex } from '../src/worker/services/photos';
+import { servePhoto, sniffImageType, storedPhotoIndex } from '../src/worker/services/photos';
 import { formatProductResponse } from '../src/worker/utils/format';
 
 const ORIGINAL = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -110,6 +110,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('sniffImageType', () => {
+  it('reads the real type from magic bytes', () => {
+    expect(sniffImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
+    expect(sniffImageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe('image/png');
+    expect(sniffImageType(new Uint8Array([...[0x52, 0x49, 0x46, 0x46], 0, 0, 0, 0, ...[0x57, 0x45, 0x42, 0x50]]))).toBe('image/webp');
+    expect(sniffImageType(new Uint8Array([0x47, 0x49, 0x46, 0x38]))).toBe('image/gif');
+    expect(sniffImageType(new Uint8Array([0, 0, 0, 0, ...[0x66, 0x74, 0x79, 0x70], ...[0x61, 0x76, 0x69, 0x66]]))).toBe('image/avif');
+    expect(sniffImageType(new Uint8Array([0, 1, 2]))).toBeNull();
+    expect(sniffImageType(new Uint8Array([]))).toBeNull();
+  });
+
+  it('resizes via the sniffed type when the stored content type disagrees', async () => {
+    (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    const seenTypes: string[] = [];
+    const env = {
+      PHOTOS: {
+        get: async () => ({
+          httpMetadata: { contentType: 'image/png' },
+          arrayBuffer: async () => ORIGINAL.slice().buffer,
+        }),
+      },
+      IMAGES: {
+        input: (blob: Blob) => ({
+          transform: () => ({
+            output: () => {
+              seenTypes.push(blob.type);
+              if (blob.type !== 'image/jpeg') throw new Error('type mismatch');
+              return {
+                response: (init?: ResponseInit) => new Response(new Uint8Array([9, 9, 9]), { headers: init?.headers }),
+              };
+            },
+          }),
+        }),
+      },
+    } as any;
+    const res = await servePhoto(req(), env, ctx);
+    expect(res.status).toBe(200);
+    expect(seenTypes[0]).toBe('image/jpeg');
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
+  });
+});
+
 describe('storedPhotoIndex', () => {
   it('reads the source index from a stored key', () => {
     expect(storedPhotoIndex('photos/vestiaire:9/2')).toBe(2);
@@ -126,8 +168,8 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1', 'https://img/2']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=4']);
-    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=4');
+    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=5']);
+    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=5');
     expect(out.sourceImageUrls[0]).toBe('https://img/0');
   });
 
@@ -138,10 +180,10 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=4');
+    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=5');
     expect(out.imageUrls).toEqual([
-      '/img/grailed%3A1/0?w=1200&v=4',
-      '/img/grailed%3A1/1?w=1200&v=4',
+      '/img/grailed%3A1/0?w=1200&v=5',
+      '/img/grailed%3A1/1?w=1200&v=5',
     ]);
   });
 

@@ -13,8 +13,10 @@ const MAX_PHOTO_BYTES = 5_000_000;
 export const photoKey = (productId: string, index: number) => `photos/${productId}/${index}`;
 export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
-  // if broken photos ever get cached again (v3: /img returned 500s).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=4`;
+  // if broken photos ever get cached again (v3: /img returned 500s;
+  // v5: grailed photos served as unresized JPEGs because the stored
+  // content type disagreed with the actual bytes).
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=5`;
 
 /**
  * The source-photo index encoded at the end of a stored key
@@ -25,6 +27,22 @@ export const photoPath = (productId: string, index: number, width: number) =>
 export function storedPhotoIndex(key: string): number | null {
   const match = /\/(\d+)$/.exec(key);
   return match ? Number(match[1]) : null;
+}
+
+/** The real image type from magic bytes, when it can be told apart. */
+export function sniffImageType(bytes: Uint8Array): string | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (
+    bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return 'image/webp';
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+  if (
+    bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+    && bytes[8] === 0x61 && bytes[9] === 0x76 && bytes[10] === 0x69 && bytes[11] === 0x66
+  ) return 'image/avif';
+  return null;
 }
 
 /** Ask the source CDN for a large rendition where its URL format allows it. */
@@ -38,6 +56,7 @@ export function largeImageUrl(url: string): string {
     return u.toString();
   }
   if (/images\d*\.vinted\.net/.test(url)) return url.replace(/\/\d+x\d+\//, '/f800/');
+  if (url.includes('i.ebayimg.com')) return url.replace(/\bs-l\d+\b/, 's-l1600');
   return url;
 }
 
@@ -72,10 +91,14 @@ export async function fetchPhotoBytes(
         headers: { Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
         ...(init ?? {}),
       } as RequestInit);
-      const type = (response.headers.get('content-type') || '').split(';')[0];
-      if (!response.ok || !type.startsWith('image/')) continue;
+      if (!response.ok) continue;
+      const headerType = (response.headers.get('content-type') || '').split(';')[0];
       const bytes = await response.arrayBuffer();
       if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) continue;
+      // CDNs sometimes label the bytes wrongly; the sniffed type is the truth
+      // (a wrong stored type later makes the Images transform refuse the blob).
+      const type = sniffImageType(new Uint8Array(bytes)) ?? headerType;
+      if (!type.startsWith('image/')) continue;
       return { bytes, type };
     } catch {
       continue;
@@ -256,36 +279,45 @@ export async function servePhoto(
     type = healed.type;
   }
 
+  // The stored content type can disagree with the actual bytes (older copies
+  // took the CDN header at face value), and the Images transform refuses a
+  // Blob whose declared type does not match. Try the sniffed type first.
+  const sniffed = sniffImageType(new Uint8Array(bytes));
+  const blobTypes = [...new Set([sniffed, type].filter((t): t is string => Boolean(t)))];
   const headers = {
     'Cache-Control': 'public, max-age=604800, immutable',
-    'Content-Type': type,
+    'Content-Type': sniffed ?? type,
   };
-  try {
-    const result = await env.IMAGES.input(new Blob([bytes], { type }) as any)
-      .transform({ width, fit: 'scale-down' })
-      .output({ format: 'image/webp', quality: 82 });
-    const transformed = result.response({ headers: { ...headers, 'Content-Type': 'image/webp' } }) as unknown as Response;
-    // Copy so downstream middleware (secureHeaders) can set headers: responses
-    // from the Images binding can carry immutable headers, and returning one
-    // as-is made /img answer 500 for every stored photo.
-    const response = new Response(transformed.body, transformed);
-    if (cache && cacheKey) {
-      const put = cache.put(cacheKey, response.clone()).catch(() => undefined);
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        try {
-          ctx.waitUntil(put);
-        } catch {
+  let lastError: unknown = null;
+  for (const blobType of blobTypes) {
+    try {
+      const result = await env.IMAGES.input(new Blob([bytes], { type: blobType }) as any)
+        .transform({ width, fit: 'scale-down' })
+        .output({ format: 'image/webp', quality: 82 });
+      const transformed = result.response({ headers: { ...headers, 'Content-Type': 'image/webp' } }) as unknown as Response;
+      // Copy so downstream middleware (secureHeaders) can set headers: responses
+      // from the Images binding can carry immutable headers, and returning one
+      // as-is made /img answer 500 for every stored photo.
+      const response = new Response(transformed.body, transformed);
+      if (cache && cacheKey) {
+        const put = cache.put(cacheKey, response.clone()).catch(() => undefined);
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          try {
+            ctx.waitUntil(put);
+          } catch {
+            await put;
+          }
+        } else {
           await put;
         }
-      } else {
-        await put;
       }
+      return response;
+    } catch (error) {
+      lastError = error;
     }
-    return response;
-  } catch (error) {
-    // Resizing is an optimisation, never a reason to break the photo: serve
-    // the stored original when the transform (or cache) fails.
-    console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, error);
-    return new Response(bytes, { headers });
   }
+  // Resizing is an optimisation, never a reason to break the photo: serve
+  // the stored original when the transform (or cache) fails.
+  console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, lastError);
+  return new Response(bytes, { headers });
 }

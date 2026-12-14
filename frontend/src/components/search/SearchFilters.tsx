@@ -60,6 +60,7 @@ const PLATFORMS = [
   { id: 'ricardo', name: 'Ricardo (CH)' },
   { id: 'tutti', name: 'tutti.ch (CH)' },
   { id: 'sanpetuna', name: 'Sanpetuna' },
+  { id: 'ebay', name: 'eBay' },
 ];
 
 const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
@@ -70,6 +71,7 @@ const STYLES = [
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
   { value: 'milano_vice', label: 'Milano Vice label', hint: '“G. Armani exclusive for MILANO VICE” boutique label read in the photos' },
+  { value: 'mislabeled', label: 'Mislabeled by seller', hint: 'The label in the photos contradicts the listing (composition, size, brand) — red tag' },
   { value: 'fur', label: 'Fur collar / lining', hint: 'Real fur on the collar or inside (mink, fox, astrakhan…)' },
   { value: 'vicuna_fabric', label: 'Vicuña fabric', hint: 'Cloth lengths for a tailor, instead of coats' },
 ];

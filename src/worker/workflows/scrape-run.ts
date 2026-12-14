@@ -8,7 +8,14 @@ export interface ScrapeRunParams {
   reason: 'cron' | 'manual';
   platforms?: string[];
   queries?: string[];
+  /** Vinted men's Coats category (2051): walk this many pages (bulk backfill). */
+  vintedCategoryPages?: number;
 }
+
+/** Vinted men's Coats section (Men > Clothing > Outerwear > Coats). */
+export const VINTED_COATS_CATEGORY_TEMPLATE = 'https://www.vinted.com/catalog/2051-coats?search_text={query}';
+/** Category pages walked by every scheduled run (newest listings refresh). */
+export const VINTED_CATEGORY_INCREMENTAL_PAGES = 3;
 
 /** Platforms whose search pages the scheduled run covers (working card selectors). */
 export const SCHEDULED_PLATFORMS = ['vestiaire', 'grailed', 'vinted', 'ricardo', 'tutti'];
@@ -100,22 +107,35 @@ export interface SearchStepResult {
 }
 
 /** Runs one search synchronously (same code path as a queued search job). */
-export async function runSearchJob(env: Env, platform: string, query: string, reason: string): Promise<SearchStepResult> {
+export async function runSearchJob(
+  env: Env,
+  platform: string,
+  query: string,
+  reason: string,
+  opts: { label?: string; urlTemplate?: string; startPage?: number } = {},
+): Promise<SearchStepResult> {
   const jobId = `${reason}_${platform}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
   // One Vinted page holds ~96 coats, and Vinted only tolerates a visit every few minutes.
   const maxPages = platform === 'vinted' ? 1 : 2;
-  const params = { maxPages, useBrowser: true, priority: 3 };
+  const params = {
+    maxPages,
+    useBrowser: true,
+    priority: 3,
+    ...(opts.urlTemplate ? { urlTemplate: opts.urlTemplate } : {}),
+    ...(opts.startPage ? { startPage: opts.startPage } : {}),
+  };
+  const label = opts.label ?? query;
   await env.DB.prepare(`
     INSERT INTO scrape_jobs (id, platform_id, job_type, status, search_query, search_params, started_at)
     VALUES (?, ?, 'search', 'pending', ?, ?, ?)
-  `).bind(jobId, platform, query, JSON.stringify(params), new Date().toISOString()).run();
+  `).bind(jobId, platform, label, JSON.stringify(params), new Date().toISOString()).run();
 
   await processScrapeQueue({ kind: 'search', jobId, platformId: platform, searchQuery: query, searchParams: params, maxPages, useBrowser: true, priority: 3 }, env);
 
   const job = await env.DB.prepare('SELECT * FROM scrape_jobs WHERE id = ?').bind(jobId).first<ScrapeJobRow>();
   return {
     platform,
-    query,
+    query: label,
     jobId,
     status: job?.status ?? 'unknown',
     found: job?.products_found ?? 0,
@@ -123,6 +143,15 @@ export async function runSearchJob(env: Env, platform: string, query: string, re
     updated: job?.products_updated ?? 0,
     error: job?.error_message ? job.error_message.slice(0, 300) : null,
   };
+}
+
+/** One page of the Vinted men's Coats category (no keyword — the whole section). */
+export async function runVintedCoatsCategoryPage(env: Env, page: number, reason: string): Promise<SearchStepResult> {
+  return runSearchJob(env, 'vinted', '', reason, {
+    label: `coats category p${page}`,
+    urlTemplate: VINTED_COATS_CATEGORY_TEMPLATE,
+    startPage: page,
+  });
 }
 
 /**
@@ -160,6 +189,32 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
       return results;
     }));
 
+    // Vinted Coats category: scheduled runs refresh the newest pages;
+    // a manual run with vintedCategoryPages walks the whole section
+    // (bulk backfill), one durable step per page, stopping at the first
+    // empty page or when the platform pauses after a block. Cards are
+    // upserted idempotently, so a resumed crawl never duplicates rows.
+    const wanted = event.payload.platforms?.length ? event.payload.platforms : SCHEDULED_PLATFORMS;
+    const bulkPages = Math.min(Math.max(event.payload.vintedCategoryPages ?? 0, 0), 500);
+    const targetCategoryPages = wanted.includes('vinted')
+      ? Math.max(bulkPages, reason === 'cron' ? VINTED_CATEGORY_INCREMENTAL_PAGES : 0)
+      : 0;
+    let categoryPages = 0;
+    let categoryFound = 0;
+    let categoryAdded = 0;
+    for (let page = 1; page <= targetCategoryPages; page++) {
+      const result = await step.do(
+        `vinted coats category p${page}`,
+        { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },
+        () => runVintedCoatsCategoryPage(this.env, page, reason),
+      );
+      categoryPages++;
+      categoryFound += result.found;
+      categoryAdded += result.added;
+      if (result.error && /paused after a block/.test(result.error)) break;
+      if (result.found === 0) break;
+    }
+
     const maintenance: MaintenanceSummary = await step.do(
       'maintenance',
       { retries: { limit: 2, delay: '1 minute' }, timeout: '10 minutes' },
@@ -171,6 +226,9 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
       searches: flat.length,
       found: flat.reduce((sum, r) => sum + r.found, 0),
       added: flat.reduce((sum, r) => sum + r.added, 0),
+      categoryPages,
+      categoryFound,
+      categoryAdded,
       failed: flat.filter(r => r.status === 'failed' || r.error).map(r => `${r.platform}/${r.query}: ${r.error}`),
       maintenance,
     };
