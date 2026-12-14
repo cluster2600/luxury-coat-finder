@@ -395,6 +395,7 @@ export async function runMaintenance(
     brand: string | null;
     size_eu: string | null;
     price_chf_cents: number | null;
+    platform_id?: string;
   }
   const dropped = new Set<string>();
   const markDuplicate = async (keeperId: string, dropId: string): Promise<boolean> => {
@@ -435,7 +436,7 @@ export async function runMaintenance(
   // both sizes and both prices known (unknowns are not compatibility), on
   // top of the 0.9 title threshold below.
   const titled = await env.DB.prepare(`
-    SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
+    SELECT id, platform_id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
       AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
       AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
@@ -452,6 +453,9 @@ export async function runMaintenance(
       for (let j = i + 1; j < bucket.length; j++) {
         const [a, b] = [bucket[i], bucket[j]];
         if (dropped.has(a.id) || dropped.has(b.id)) continue;
+        // Cross-platform only, as in both vector passes: identical generic
+        // titles on the same platform can still be two different coats.
+        if (a.platform_id && a.platform_id === b.platform_id) continue;
         if (titleSimilarity(a.title, b.title) < 0.9) continue;
         if (!isDuplicatePair(a, b)) continue;
         const keeper = pickDuplicateKeeper(a, b);

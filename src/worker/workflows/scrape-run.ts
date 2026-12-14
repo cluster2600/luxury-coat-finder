@@ -244,11 +244,22 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
     let categoryFound = 0;
     let categoryAdded = 0;
     for (let page = 1; page <= targetCategoryPages; page++) {
-      const result = await step.do(
+      let result = await step.do(
         `vinted coats category p${page}`,
         { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },
         () => runVintedCoatsCategoryPage(this.env, page, reason),
       );
+      // Governor-busy is backpressure, not an empty page: the 90 s slot wait
+      // is shorter than Vinted's 180 s spacing, so a busy result (found 0)
+      // would otherwise end the crawl here. Retry the same page a few times
+      // (each attempt its own durable step) before treating it as empty.
+      for (let attempt = 1; attempt <= 3 && result.error && /is busy; retry/.test(result.error); attempt++) {
+        result = await step.do(
+          `vinted coats category p${page} retry ${attempt}`,
+          { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },
+          () => runVintedCoatsCategoryPage(this.env, page, reason),
+        );
+      }
       categoryPages++;
       categoryFound += result.found;
       categoryAdded += result.added;
