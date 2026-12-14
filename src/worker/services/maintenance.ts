@@ -413,6 +413,10 @@ export async function runMaintenance(
     const matches = await similarToScored(env, row.id, 5).catch(() => []);
     for (const match of matches) {
       if (dropped.has(row.id) || dropped.has(match.id)) break;
+      // Cross-platform only, as in indexListings: a same-platform neighbour
+      // may be a different coat, not a re-listing of this one.
+      const matchPlatform = match.platform || match.id.split(':')[0];
+      if (matchPlatform === row.id.split(':')[0]) continue;
       const other = await env.DB.prepare(`
         SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
         FROM products WHERE id = ?
@@ -427,9 +431,13 @@ export async function runMaintenance(
       }
     }
   }
+  // Title-only merges hide a listing from search, so require real evidence:
+  // both sizes and both prices known (unknowns are not compatibility), on
+  // top of the 0.9 title threshold below.
   const titled = await env.DB.prepare(`
     SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
+      AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
       AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
     ORDER BY last_seen_at DESC LIMIT 800
   `).all<DupRow>();
@@ -444,7 +452,7 @@ export async function runMaintenance(
       for (let j = i + 1; j < bucket.length; j++) {
         const [a, b] = [bucket[i], bucket[j]];
         if (dropped.has(a.id) || dropped.has(b.id)) continue;
-        if (titleSimilarity(a.title, b.title) < 0.85) continue;
+        if (titleSimilarity(a.title, b.title) < 0.9) continue;
         if (!isDuplicatePair(a, b)) continue;
         const keeper = pickDuplicateKeeper(a, b);
         const drop = keeper === a.id ? b.id : a.id;

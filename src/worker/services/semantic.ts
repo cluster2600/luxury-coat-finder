@@ -75,7 +75,8 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
   if (productIds.length === 0) return { indexed: 0, duplicates: 0 };
   const rows = await env.DB.prepare(`
     SELECT id, platform_id, title, brand, description, color_primary, size_eu, price_chf_cents,
-      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct
+      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct,
+      enriched_at, stored_photos
     FROM products WHERE id IN (${productIds.map(() => '?').join(',')})
   `).bind(...productIds).all<ListingForEmbedding>();
   if (rows.results.length === 0) return { indexed: 0, duplicates: 0 };
@@ -109,7 +110,7 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
         .first<{ id: string; title: string; brand: string | null; size_eu: string | null; price_chf_cents: number | null; is_active: number; enriched_at: string | null; stored_photos: string | null }>();
       if (!other?.is_active) continue;
       if (!isDuplicatePair(row, other, match.score)) continue;
-      const keep = pickDuplicateKeeper({ id: row.id, enriched_at: (row as any).enriched_at ?? null, stored_photos: (row as any).stored_photos ?? null }, other);
+      const keep = pickDuplicateKeeper({ id: row.id, enriched_at: row.enriched_at ?? null, stored_photos: row.stored_photos ?? null }, other);
       const drop = keep === row.id ? other.id : row.id;
       await env.DB.prepare('UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL').bind(keep, drop).run();
       duplicates += 1;
