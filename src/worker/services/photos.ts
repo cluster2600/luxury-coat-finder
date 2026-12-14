@@ -15,8 +15,8 @@ export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
   // if broken photos ever get cached again (v3: /img returned 500s;
   // v5-v6: photos served unresized — the Images binding needs a paid
-  // subscription and Blob inputs fail; v7 resizes via fetch cf.image).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=7`;
+  // subscription and Blob inputs fail; v7-v8 resize via cf.image / /cdn-cgi/image/).
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=8`;
 
 /**
  * The source-photo index encoded at the end of a stored key
@@ -291,11 +291,12 @@ export async function servePhoto(
     'Content-Type': sniffed ?? type,
   };
 
-  // Resize via the fetch cf.image transform path: the IMAGES *binding*
+  // Resize via the /cdn-cgi/image/ URL transform path: the IMAGES *binding*
   // requires a paid Images subscription (every transform threw here, so
-  // photos were silently served at full size), while cf.image on a fetch
-  // subrequest to the platform CDN works on the free tier (unique-
-  // transform allowance; beyond it we fall back to the stored original).
+  // photos were silently served at full size), and cf.image fetch options
+  // to the source CDN were silently ignored on this hostname. The URL
+  // transform works on workers.dev and counts against the free unique-
+  // transform allowance; beyond it we fall back to the stored original.
   // Responses are copied because downstream middleware (secureHeaders)
   // cannot mutate origin-immutable headers.
   try {
@@ -306,9 +307,9 @@ export async function servePhoto(
     } catch {
       transformUrl = source;
     }
-    const transformed = await fetch(transformUrl, {
-      cf: { image: { width, fit: 'scale-down', format: 'webp', quality: 82 } },
-    } as RequestInit);
+    const transformed = await fetch(
+      `${url.origin}/cdn-cgi/image/width=${width},fit=scale-down,format=webp,quality=82/${transformUrl}`,
+    );
     const transformedType = transformed.headers.get('content-type') || '';
     if (!transformed.ok || !transformedType.startsWith('image/')) {
       throw new Error(`cf.image fetch ${transformed.status} ${transformedType}`);

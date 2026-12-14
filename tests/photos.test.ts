@@ -169,8 +169,8 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1', 'https://img/2']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=7']);
-    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=7');
+    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=8']);
+    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=8');
     expect(out.sourceImageUrls[0]).toBe('https://img/0');
   });
 
@@ -181,10 +181,10 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=7');
+    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=8');
     expect(out.imageUrls).toEqual([
-      '/img/grailed%3A1/0?w=1200&v=7',
-      '/img/grailed%3A1/1?w=1200&v=7',
+      '/img/grailed%3A1/0?w=1200&v=8',
+      '/img/grailed%3A1/1?w=1200&v=8',
     ]);
   });
 
