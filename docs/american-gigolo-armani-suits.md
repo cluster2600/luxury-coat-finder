@@ -269,3 +269,64 @@ Explicitly **not** claimed anywhere on the site: Gere's tag size
 (undocumented), screen-worn provenance for resale listings (none
 documented live), poster-jacket identity (three conflicting
 descriptions), mainline-vs-Collezioni attribution for screen pieces.
+
+## 6. 1980s catalog recognition sheet (added 2026-12-14, wave 1)
+
+No complete SS/AW 1980–85 buyers' catalog is publicly digitised.
+Accessible primary-grade sources: Guggenheim 2000 retrospective catalog
+(full text, archive.org `giorgioarmani00cela` — season list compiled from
+press releases/reviews + *Images of Man* 1990, not catalogs themselves)
+and ARMANI/Archivio official season pages (SS1981, SS1983, FW1979;
+wording tracks Guggenheim — corroboration, not an independent witness).
+Physical lookbooks: Armani/Silos Digital Archive (Milan, on-site),
+*Images of Man* (NYPL 3-MME+ 91-3312; ICP TR679.M37 1990), FIT Designer
+Files. Vogue Italia Archive (paywalled) and the Brera 2026 catalog
+(ISBN 9788842228097) remain unextracted.
+
+**Stable cues 1980–85 (use for recognition):**
+- Unconstructed/supple: minimal interlining/padding, soft front, sloped
+  natural shoulder (roped sleevehead; yoke seam on some looks)
+- Long/elongated jacket skirt, low button stance in most seasons
+- High-rise pleated (or darted-flat) trousers, belt loops; "uncreased"
+  pants from FW81-82; waist slightly higher than traditional
+- Cloth vocabulary: herringbone (two-tone SS81), pinstripe/chalkstripe,
+  bird's-eye, basketweave micro-check, wool crepe, linen, flannel,
+  wool-cashmere — texture over plain flat worsted
+- Palette: beige/greige/sand, tan/brown, slate/grey, olive, navy, black,
+  white; colour concentrated in knits/shirts/ties
+- Fallai campaign photography is the visual reference corpus
+
+**Season variation (do NOT gate on these):** shoulder goes sloping →
+defined → broad → padded (FW84-85 "scaled-up, baggier"), gorge rises at
+FW83-84, vents appear in catalogs SS84/SS85 (ventless is film-specific,
+not era-wide), buttoning varies (1-button film looks vs catalog
+4-button SS85). Wrong-era excludes: padded extended "power" shoulder +
+wide lapel + double vent + baggy trouser (late-80s), cropped jacket,
+slim flat-front current cuts, 1990–94 collarless/4-button experiments.
+
+**Label dating key (evidence-graded):**
+- Plain white "GIORGIO ARMANI / MADE IN ITALY", no Borgonuovo/size tab:
+  compatible 1975–early-80s mainline (weak-moderate, single photo piece)
+- Black "BORGONUOVO 21" wording: **≥1983** (strong) — anachronistic for
+  1979–80 film garments; persists decades (no upper bound)
+- EMPORIO + eagle: **≥1981/82** (strong); ARMANI JEANS ≥1981;
+  A/X (1991) and Privé (2005) exclude the window
+- Giorgio Armani Le Collezioni (white square label): line from **1979**;
+  "Armani Collezioni" unified label is **2000** — do not require it
+- MANI by Giorgio Armani: US/Canada line from 1979; US 42L tags
+  photographed on 1980s pieces (market signal, not era, not Gere's size)
+- GFT manufacture tab: c.1978–2001 broad (strong endpoints, weak split);
+  Vestimenta (2001–06) / post-2000 Matelica Collezioni / Certilogo QR
+  (FW2018+) exclude the 1980s
+- Unsafe folklore — do not encode: script-vs-block wordmark dating,
+  VCG "sizing tab ⇒ 1990s+" (contradicted by US-market 42L), GFT lotti
+  decoding (no transcription found), drop-number stamps, Moessmer-on-label
+- Sizes: **no 1980–85 Armani catalog size run is sighted in any accessed
+  source** — do not print "46–56" as period fact. IT52 = US42 convention
+  only (§3).
+
+**Wave-2 search rule:** a live piece counts as Gigolo-era match only
+with 52L sizing **plus** at least two era cues from the stable list
+(e.g. ventless/long skirt, unstructured/roped shoulder, linen/crepe/
+herringbone cloth, pre-1983 plain label, GFT tab) and no hard excludes.
+Record tag transcriptions verbatim when photos allow.
