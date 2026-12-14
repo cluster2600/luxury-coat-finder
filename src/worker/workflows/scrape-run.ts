@@ -122,7 +122,11 @@ PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja man
   'cappotto lungo armani uomo', 'giaccone armani uomo',
   'abrigo armani hombre', 'armani collezioni abrigo',
   'armani jas heren', 'armani kasjmier jas heren',
-  'armani overcoat men', 'emporio armani overcoat men'];
+  'armani overcoat men', 'emporio armani overcoat men',
+  // The "G. Armani exclusive for MILANO VICE" mohair coat (vinted.fr, €103, XL,
+  // sold Dec 2026): sellers title it with fibre + cut, never the label — these
+  // exact phrases catch a relist, then the photo label read flags it.
+  'armani mohair edizione limitata', 'cappotto armani mohair limitata', 'giorgio armani mohair edizione limitata'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 // Vicuña cloth for a tailor (kept apart from coats).
 PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire', 'mohair mantel herren');
