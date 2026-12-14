@@ -330,3 +330,60 @@ with 52L sizing **plus** at least two era cues from the stable list
 (e.g. ventless/long skirt, unstructured/roped shoulder, linen/crepe/
 herringbone cloth, pre-1983 plain label, GFT tab) and no hard excludes.
 Record tag transcriptions verbatim when photos allow.
+
+## 7. Wave-2 era-filtered re-search results (2026-12-14)
+
+Full web search re-run with §6 cues (EU + US/global + Swiss/JP/dealers),
+deduped against §4 and the live DB (suits category, 24 rows at compile
+time: 3 with sizeLength=L, 1 at EU52L — the era-failed §4 piece below).
+
+### New era-matched finds (not in §4)
+
+1. **Grailed 111178543 — Mani birdseye suit, $485** — strongest cue set:
+   ventless + long cut (32″/81.3 cm jacket on a tagged **42R**),
+   brown birdseye wool, pleated trousers. Tier-flagged (R tag, long
+   measure); seller's "strong shoulder boxy" noted, no power-triple.
+   https://grailed.com/listings/111178543-…
+2. **Poshmark/eBay Mani tuxedo 44L, $245** (same garment, count once) —
+   ventless back, 33″/83.8 cm, single-button low stance, barchetta
+   pocket claimed; black virgin wool. Borderline (palette/cloth weak).
+   poshmark.com/listing/Giorgio-Armani-Mani-Vintage-Tuxedo-Wool-Made-in-Italy-44L-6ac457ea… ·
+   ebay.com/itm/820088672745
+3. **eBay 168905458781 — Collezioni brown herringbone 44L, $150**
+   (snippet-only; re-verify vent/lining/label at import).
+4. **Vinted UK jackets 42L (£34/£20/£25)** — linen-blend unstructured
+   (9900832767), greige wool long-skirt soft shoulder (9312709600),
+   anthracite wool with visible GRUPPO G.F.T. tab (10054498624).
+   All three carry the unified "ARMANI COLLEZIONI" white-square label
+   (§6: unified label is 2000) — treat as candidates needing seller
+   confirmation, not clean 1980–85 matches.
+
+### Wave-1 pieces that FAIL era re-scoring (size correct, era wrong)
+
+- Vinted UK Collezioni 42L £78.40 (10502991078; DB 52L row): seller
+  claims structured shoulders + fully lined + navy/black — anti-cues.
+  Probable same garment as Poshmark $65 row (§4) — downgrade both.
+- Vinted UK Le Collezioni 44L £150 (11154386273): seller-dated
+  late-90s/early-2000s, 1% elastane — wrong era.
+- Vinted UK Emporio 52R £270 (6504176022): title claims 90s — wrong era.
+
+### Swiss/Japan/dealers
+
+Zero new 52L. Closest era-cued pieces (Bunjang navy pinstripe B-52,
+81 cm jacket; Rakuten linen-blend 52, 78.5 cm) are both sold/out of
+stock. Cavalli e Nastri men's Armani suits: size 50, polyester, sold.
+One unverifiable Kleinanzeigen €450 "early-1980s mainline" suit needs
+browser re-check (size unknown in snippets).
+
+### Method notes for future hunts
+
+- Era-construction vocabulary ("ventless", "senza spacchi", "ohne
+  Schlitz", unstructured/herringbone in title) has near-zero hit rate
+  on EU Vinted — size+brand catalogs (1789/1786 × brand IDs) remain the
+  productive route; implied-Long measurements ("32 inches shoulder to
+  hem") are the only length evidence that reliably appears.
+- The DB suit pool includes non-Armani tailoring (Kiton, Brioni) from
+  scheduled suit queries — expected, garment filter separates them.
+- Live-listing provenance claims remain zero: no seller in either wave
+  claims screen-worn Gigolo provenance; one 40R Grailed suit is
+  marketed as merely "evok[ing] Richard Gere in American Gigolo."
