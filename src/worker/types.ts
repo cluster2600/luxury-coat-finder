@@ -165,6 +165,11 @@ export interface ProductData {
   colorHex: string | null;
   isBlack: number;
   
+  /** 'coat' (default) or 'suit' — the second garment category. */
+  garment?: string | null;
+  /** Tailoring length suffix as stated: 'L' | 'R' | 'S' (e.g. 52L, 42L). */
+  sizeLength?: string | null;
+
   sizeEu: string | null;
   sizeUs: string | null;
   sizeUk: string | null;
@@ -231,6 +236,10 @@ export interface SearchFilters {
   gender?: 'men' | 'any';
   /** Show short styles (pea coats, bombers, puffers…); hidden by default. */
   includeShort?: boolean;
+  /** Garment category: 'coat' (default), 'suit', or 'any'. */
+  garment?: 'coat' | 'suit' | 'any';
+  /** Tailoring length suffix filter: 'L' | 'R' | 'S' (e.g. 52 Long). */
+  sizeLength?: string;
   /** Coat styles, any of: double_breasted, single_breasted, belted. */
   styles?: string[];
   /** Internal: product id -> similarity for the text query (from Vectorize). */

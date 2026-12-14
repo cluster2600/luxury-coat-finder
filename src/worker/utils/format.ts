@@ -42,6 +42,9 @@ function normaliseRow(product: ProductData): Record<string, any> {
     colorHex: read('colorHex', 'color_hex', null),
     isBlack: read('isBlack', 'is_black', 0) ?? 0,
 
+    garment: read('garment', 'garment', 'coat') ?? 'coat',
+    sizeLength: read('sizeLength', 'size_length', null),
+
     sizeEu: read('sizeEu', 'size_eu', null),
     sizeUs: read('sizeUs', 'size_us', null),
     sizeUk: read('sizeUk', 'size_uk', null),
@@ -298,6 +301,8 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     totalScore: p.totalScore,
 
     priceChfCents: p.priceChfCents,
+    garment: p.garment ?? 'coat',
+    sizeLength: p.sizeLength ?? null,
     isCoat,
     gender: p.gender,
     cut: p.cut,

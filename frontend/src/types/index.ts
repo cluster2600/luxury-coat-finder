@@ -36,6 +36,10 @@ export interface SearchFilters {
   platforms: string[];
   /** Coat styles: double_breasted, single_breasted, belted. */
   styles: string[];
+  /** Garment category: 'coat' (default), 'suit', or 'any'. */
+  garment?: string;
+  /** Tailoring length suffix: 'L' | 'R' | 'S' (e.g. 52 Long). */
+  sizeLength?: string;
   /** Hide listings whose size or length is unknown. */
   strict: boolean;
   sortBy: SortBy;
@@ -92,6 +96,10 @@ export interface Product {
   colorHex?: string | null;
   isBlack?: boolean;
 
+  /** 'coat' (default) or 'suit'. */
+  garment?: string;
+  /** Tailoring length suffix as stated: 'L' | 'R' | 'S'. */
+  sizeLength?: string | null;
   sizeEu: string | null;
   sizeUs?: string | null;
   sizeUk?: string | null;

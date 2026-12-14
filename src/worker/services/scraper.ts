@@ -10,12 +10,14 @@ import {
   parseExplicitLength,
   parsePrice,
   parseSizeField,
+  parseLengthSuffix,
   validEuSize,
   validLength,
   normaliseBrand,
   detectGender,
   detectCut,
   cutFromLength,
+  classifySuit,
   type Gender,
 } from '../utils/parse';
 import { generateProductId } from '../utils/format';
@@ -207,9 +209,11 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 
     products = dedupeProducts(products).filter(product => !isPlaceholderListing(product));
 
-    // Clearly-not-a-coat listings (sneakers, keychains, scarves) are not stored at all,
-    // except vicuña cloth lengths, which are kept apart for a tailor.
+    // Clearly-not-a-garment listings (sneakers, keychains, scarves) are not stored at all,
+    // except vicuña cloth lengths, which are kept apart for a tailor. Suits are
+    // stored too, stamped garment='suit' in saveProduct.
     const coats = products.filter(product => classifyCoat(product.title) !== false
+      || classifySuit(product.title) === true
       || (isFabric(product.title) && Boolean(extractMaterials(product.title).vicuna)));
     const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b|catalog\/2051\b/.test(`${platform.search_url_template} ${urlTemplate ?? ''}`) ? 'men' : null;
     const skipped = products.length - coats.length;
@@ -244,7 +248,8 @@ async function queueEnrichment(env: Env, platformId: string, products: ScrapedPr
   // parallel search jobs would each start their own burst.
   if (platformId === 'vinted') return 0;
   const candidates = products
-    .filter(product => !detectColor(product.title).isBlack)
+    // Black suits are in scope (the Gigolo black suit); black coats are not read.
+    .filter(product => !detectColor(product.title).isBlack || classifySuit(product.title) === true)
     .sort((a, b) => Number(hasTargetMaterial(extractMaterials(b.title))) - Number(hasTargetMaterial(extractMaterials(a.title))));
   if (candidates.length === 0) return 0;
 
@@ -724,6 +729,10 @@ async function saveProduct(
   // A listing found in a men's-only search section is menswear unless it says otherwise.
   const gender = detectGender(product.title, product.url, brand) ?? scopedGender;
   const cut = cutFromLength(length) ?? detectCut(product.title);
+  // Suits are their own garment category (is_coat stays 0 for them); the
+  // tailoring length suffix (42L, 52 Long…) is kept beside the EU size.
+  const garment = !isFabric(product.title) && classifySuit(product.title) === true && classifyCoat(product.title) !== true ? 'suit' : 'coat';
+  const sizeLength = parseLengthSuffix(`${product.sizeField || ''} ${product.title}`);
 
   const row: Record<string, unknown> = {
     id,
@@ -744,6 +753,8 @@ async function saveProduct(
       return coat === null ? null : coat ? 1 : 0;
     })(),
     is_fabric: isFabric(product.title) ? 1 : 0,
+    garment,
+    size_length: sizeLength,
     size_eu: sizeEu,
     size_measured_length_cm: length,
     length_cm: length,
@@ -777,6 +788,7 @@ async function saveProduct(
         brand: ['brand'],
         description: ['description'],
         size_eu: ['size_eu'],
+        size_length: ['size_length'],
         length_cm: ['length_cm', 'size_measured_length_cm'],
         condition: ['condition'],
         seller_location: ['seller_location'],
@@ -790,6 +802,7 @@ async function saveProduct(
       }
       delete row.title;
       delete row.is_coat;
+      delete row.garment;
       for (const key of MATERIAL_KEYS) delete row[`material_${key}_pct`];
       // Gender/cut from the card only fill gaps; they never erase detail-page facts.
       if (gender === null) delete row.gender;
@@ -991,6 +1004,7 @@ export async function enrichProduct(
   const titleCoat = classifyCoat(String(updates.title ?? product.title));
   const isCoat = facts?.is_coat ?? titleCoat;
   if (isCoat !== null) updates.is_coat = isCoat ? 1 : 0;
+  if (classifySuit(String(updates.title ?? product.title)) === true && titleCoat !== true) updates.garment = 'suit';
 
   // Composition: labelled "Composition: …" first, then the AI, then the description.
   const description = text.match(/\bDESCRIPTION\b\s*([\s\S]*?)(?:\bRead more\b|\bDETAILS\b)/i)?.[1]?.trim() || null;
@@ -1023,6 +1037,8 @@ export async function enrichProduct(
     ?? parseExplicitEuSize(text.slice(0, 3000))
     ?? validEuSize(facts?.size_eu);
   if (size) updates.size_eu = size;
+  const sizeLength = parseLengthSuffix(`${labelledSize || ''} ${text.slice(0, 3000)}`);
+  if (sizeLength) updates.size_length = sizeLength;
 
   // Length: explicit measurement only.
   const length = parseExplicitLength(text) ?? validLength(facts?.length_cm);

@@ -16,6 +16,8 @@ export const DEFAULT_FILTERS: SearchFilters = {
   shipsToCountry: null,
   platforms: [],
   styles: [],
+  garment: 'coat',
+  sizeLength: '',
   strict: false,
   sortBy: 'relevance',
   sortOrder: 'desc',
@@ -185,6 +187,8 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     filters.shipsToCountry !== null ||
     filters.strict ||
     (filters.platforms?.length ?? 0) > 0 ||
+    filters.garment !== DEFAULT_FILTERS.garment ||
+    Boolean(filters.sizeLength) ||
     (filters.styles?.length ?? 0) > 0;
 
   return {

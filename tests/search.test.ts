@@ -47,7 +47,7 @@ describe('buildSearchQuery', () => {
   it('hides womenswear and short cuts by default', () => {
     const { query } = buildSearchQuery(filters);
     expect(query).toContain("(gender IS NULL OR gender <> 'women')");
-    expect(query).toContain("(cut IS NULL OR cut <> 'short')");
+    expect(query).toContain("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit')");
     const all = buildSearchQuery({ ...filters, gender: 'any', includeShort: true }).query;
     expect(all).not.toContain('gender');
     expect(all).not.toContain('cut IS NULL');
@@ -83,6 +83,23 @@ describe('buildSearchQuery', () => {
     expect(query).toContain("json_extract(lc.value, '$.field') IN ('size_eu', 'brand', 'gender')");
     expect(query).toContain("json_extract(lc.value, '$.from') IS NOT NULL");
     expect(buildSearchQuery({}).query).not.toContain('label_corrections');
+  });
+
+  it('filters by garment category and tailoring length suffix', () => {
+    const coats = buildSearchQuery({});
+    expect(coats.query).toContain("COALESCE(garment, 'coat') = 'coat'");
+    expect(coats.query).not.toContain("garment = 'suit'");
+
+    const suits = buildSearchQuery({ garment: 'suit', sizeLength: 'L' });
+    expect(suits.query).toContain("garment = 'suit'");
+    expect(suits.query).toContain('size_length = ?');
+    expect(suits.params).toContain('L');
+    // Short-cut hiding is escaped for suits (cut clause OR garment='suit').
+    expect(suits.query).toContain("OR COALESCE(garment, 'coat') = 'suit'");
+
+    const any = buildSearchQuery({ garment: 'any' });
+    expect(any.query).not.toContain("COALESCE(garment, 'coat') = 'coat' AND (is_coat");
+    expect(any.query).toContain("OR COALESCE(garment, 'coat') = 'suit'");
   });
 
   it('filters per brand, case-insensitively, any of the selected brands', () => {

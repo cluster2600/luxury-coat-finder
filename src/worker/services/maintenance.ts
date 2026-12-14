@@ -146,7 +146,7 @@ export async function runMaintenance(
   // 5b. Backfill: candidates never read, target fibres first
   const backfill = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND is_black = 0 AND (is_coat IS NULL OR is_coat = 1)
+    WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND (is_black = 0 OR garment = 'suit') AND (is_coat IS NULL OR is_coat = 1)
       AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
     ORDER BY ${TARGET_FIBRE_ANY} DESC,
              last_seen_at DESC

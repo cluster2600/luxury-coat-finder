@@ -43,13 +43,25 @@ export const SEARCH_ROW_CAP = 5000;
 export function buildSearchQuery(filters: SearchFilters): { query: string; params: unknown[] } {
   // Vicuña cloth lengths are a separate view: only them, never mixed with coats.
   const fabricView = filters.styles?.includes('vicuna_fabric') ?? false;
-  const conditions: string[] = ['is_active = 1', 'is_sold = 0', fabricView ? 'is_fabric = 1 AND material_vicuna_pct <> 0' : '(is_coat IS NULL OR is_coat = 1) AND is_fabric = 0'];
+  // Garment category: coats by default, suits on request, or either.
+  const garment = filters.garment ?? 'coat';
+  const conditions: string[] = ['is_active = 1', 'is_sold = 0', fabricView ? 'is_fabric = 1 AND material_vicuna_pct <> 0'
+    : garment === 'suit' ? "garment = 'suit'"
+    : garment === 'any' ? 'is_fabric = 0'
+    : "COALESCE(garment, 'coat') = 'coat' AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0"];
   const params: unknown[] = [];
+
+  // Tailoring length suffix (52L / 42L …), when asked for.
+  if (filters.sizeLength) {
+    conditions.push('size_length = ?');
+    params.push(filters.sizeLength.toUpperCase());
+  }
 
   // Menswear by default: women's listings are hidden unless gender=any.
   if (filters.gender !== 'any') conditions.push("(gender IS NULL OR gender <> 'women')");
   // Long coats by default: pea coats, bombers, puffers etc. are hidden unless includeShort.
-  if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short')");
+  // (Suit jackets are not overcoats; the short-cut hide does not apply to them.)
+  if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit')");
 
   // The same coat on two platforms is shown once.
   conditions.push('duplicate_of IS NULL');

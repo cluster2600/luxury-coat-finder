@@ -304,6 +304,37 @@ export function isBookTitle(title: string): boolean {
     BOOK_TOKENS.has(token) || token.startsWith('isbn') || (token.includes('buch') && !token.startsWith('buch')));
 }
 
+const SUIT_WORDS = /(?<![\p{L}])(?:suits?(?![\p{L}])|anzug|completo|traje|set[-\s]?up|two[-\s]?piece|three[-\s]?piece|smoking|tuxedo)(?![\p{L}])|(?<![\p{L}])costume(?![\p{L}])/iu;
+
+/**
+ * A (men's) suit listing: a suit/tuxedo title, not a lone shirt, trousers,
+ * jacket-only accessory or tie. Jacket-only titles that say "suit jacket"
+ * count as suits for now (sellers file separates under suits); trousers-only
+ * and shirt-only titles do not.
+ */
+export function classifySuit(title: string): boolean | null {
+  if (!title) return null;
+  if (isBookTitle(title)) return false;
+  if (!SUIT_WORDS.test(title)) return null;
+  // Lone trousers ("suit trousers") are not a suit, even though they say suit.
+  if (/(?<![\p{L}])(?:trousers|pants|hose|pantaloni|pantalon)(?![\p{L}])/iu.test(title)
+    && !/(?:suit|anzug|completo|traje)[\s-]*(?:jacket|coat|sakko|giacca|veste|chaqueta)|two[-\s]?piece|three[-\s]?piece|set[-\s]?up|completo|anzug|traje/iu.test(title)) return false;
+  return true;
+}
+
+/**
+ * The L/R/S length suffix of a tailoring size, when stated adjacent to a
+ * number: "42L", "52 Long", "Gr. 52 lang", "44R". Letter sizes alone
+ * ("Size L") are NOT a length suffix.
+ */
+export function parseLengthSuffix(text: string): 'L' | 'R' | 'S' | null {
+  if (!text) return null;
+  const numeric = text.match(/(?<![\d.])(?:3[6-9]|4[0-9]|5[0-9]|6[0-4])\s?(long|lang|longitud|l|r|s)(?![\p{L}\d])/iu);
+  if (!numeric) return null;
+  const suffix = numeric[1].toLowerCase();
+  return suffix === 'l' || suffix === 'long' || suffix === 'lang' || suffix === 'longitud' ? 'L' : suffix === 'r' ? 'R' : 'S';
+}
+
 export function classifyCoat(title: string): boolean | null {
   if (!title) return null;
   if (isBookTitle(title)) return false;

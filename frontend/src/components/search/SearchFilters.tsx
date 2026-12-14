@@ -124,6 +124,8 @@ export const SearchFilters = ({
       shipsToCountry: null,
       platforms: [],
       styles: [],
+      garment: 'coat',
+      sizeLength: '',
       strict: false,
       sortBy: 'relevance',
       sortOrder: 'desc',
@@ -140,7 +142,8 @@ export const SearchFilters = ({
       case 'style':
         return styles.length;
       case 'size':
-        return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0) + (filters.strict ? 1 : 0);
+        return (filters.targetSizeEu !== '52' ? 1 : 0) + (filters.minLengthCm !== 120 ? 1 : 0) + (filters.strict ? 1 : 0)
+          + ((filters.garment && filters.garment !== 'coat') ? 1 : 0) + (filters.sizeLength ? 1 : 0);
       case 'color':
         return excludedColors.length;
       case 'price':
@@ -295,6 +298,57 @@ export const SearchFilters = ({
 
         {activeTab === 'size' && (
           <Section title="Size & fit" description="Your target fit.">
+            <div>
+              <p className="mb-2 text-sm font-medium text-luxury-700">Garment</p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: 'coat', label: 'Coats' },
+                  { value: 'suit', label: 'Suits' },
+                  { value: 'any', label: 'Coats + suits' },
+                ].map(option => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => onFiltersChange({ garment: option.value, page: 1 })}
+                    className={cn(
+                      'h-9 rounded-lg border px-3 text-sm font-medium transition-colors',
+                      (filters.garment ?? 'coat') === option.value
+                        ? 'border-luxury-800 bg-luxury-900 text-white'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={(filters.garment ?? 'coat') === option.value}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-2 text-sm font-medium text-luxury-700">Tailoring length</p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: '', label: 'Any length suffix' },
+                  { value: 'L', label: 'Long (52L / 42L)' },
+                  { value: 'R', label: 'Regular' },
+                  { value: 'S', label: 'Short' },
+                ].map(option => (
+                  <button
+                    key={option.value || 'any'}
+                    type="button"
+                    onClick={() => onFiltersChange({ sizeLength: option.value, page: 1 })}
+                    className={cn(
+                      'h-9 rounded-lg border px-3 text-sm font-medium transition-colors',
+                      (filters.sizeLength ?? '') === option.value
+                        ? 'border-luxury-800 bg-luxury-900 text-white'
+                        : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                    )}
+                    aria-pressed={(filters.sizeLength ?? '') === option.value}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div>
               <p className="mb-2 text-sm font-medium text-luxury-700">EU size</p>
               <div className="flex flex-wrap gap-2">

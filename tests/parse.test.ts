@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyCoat,
+  classifySuit,
+  parseLengthSuffix,
   isBookTitle,
   cutFromLength,
   detectColor,
@@ -253,6 +255,41 @@ describe('US suit sizes', () => {
     ['Overcoat 42 long', null],
   ])('%s → %s', (text, expected) => {
     expect(parseExplicitEuSize(text)).toBe(expected);
+  });
+});
+
+describe('classifySuit', () => {
+  it.each([
+    ['Giorgio Armani Collezioni Suit Mens 42L', true],
+    ['Armani Anzug Gr. 52', true],
+    ['Completo Armani uomo 52', true],
+    ['Costume Armani homme taille 52', true],
+    ['Armani smoking taille 52', true],
+    ['Cashmere coat Armani', null],
+    ['Armani suit trousers 52', false],
+    ['Armani Herrenhemd', null],
+  ])('%s → %s', (title, expected) => {
+    expect(classifySuit(title)).toBe(expected);
+  });
+
+  it('keeps suits out of coats and coats out of suits', () => {
+    expect(classifyCoat('Giorgio Armani Suit 52')).toBe(false);
+    expect(classifySuit('Giorgio Armani Cashmere Coat 52')).toBeNull();
+  });
+});
+
+describe('parseLengthSuffix', () => {
+  it.each([
+    ['Suit Mens 42L', 'L'],
+    ['Armani suit 52 Long', 'L'],
+    ['Anzug Gr. 52 lang', 'L'],
+    ['Giorgio Armani 44R', 'R'],
+    ['Suit 40S', 'S'],
+    ['Size L', null],
+    ['Overcoat size XL', null],
+    ['Cashmere coat 52', null],
+  ])('%s → %s', (text, expected) => {
+    expect(parseLengthSuffix(text)).toBe(expected);
   });
 });
 

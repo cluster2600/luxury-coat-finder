@@ -148,7 +148,7 @@ export const ProductCard = ({
               {materialLabels.slice(0, 2).map(label => (
                 <Badge key={label} variant="material" size="sm">{label}</Badge>
               ))}
-              {product.sizeEu && <Badge size="sm">EU {product.sizeEu}</Badge>}
+              {product.sizeEu && <Badge size="sm">EU {product.sizeEu}{product.sizeLength ?? ''}</Badge>}
               {product.lengthCm && <Badge size="sm">{product.lengthCm} cm</Badge>}
               <MislabeledBadge product={product} />
               <ConfirmationBadges product={product} />
@@ -245,7 +245,7 @@ export const ProductCard = ({
 
         <div className="flex flex-wrap items-center gap-2 text-sm text-luxury-600 mb-3">
           {product.sizeEu && (
-            <span className="px-2 py-1 bg-luxury-100 rounded-full font-medium">EU {product.sizeEu}</span>
+            <span className="px-2 py-1 bg-luxury-100 rounded-full font-medium">EU {product.sizeEu}{product.sizeLength ?? ''}</span>
           )}
           {product.lengthCm && (
             <span className="px-2 py-1 bg-luxury-100 rounded-full font-medium">{product.lengthCm} cm</span>

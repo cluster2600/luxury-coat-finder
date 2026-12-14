@@ -147,6 +147,35 @@ export interface SearchStepResult {
   error: string | null;
 }
 
+/**
+ * Suits: the American Gigolo addition (docs/american-gigolo-armani-suits.md).
+ * No size in the query (platforms match "52" as text and drop other size
+ * labels); the 52-Long filter comes from the parsed size + length suffix
+ * after the detail page and label photos are read. Vestiaire and Vinted
+ * search their suits sections; the other platforms' shop search is used.
+ */
+export const SUIT_QUERIES = [
+  'giorgio armani suit',
+  'emporio armani suit',
+  'armani collezioni suit',
+  'armani vintage suit',
+  'borgonuovo 21 suit',
+  'mani armani suit',
+  'armani double breasted suit',
+  'armani unstructured suit',
+];
+
+export const PLATFORM_SUIT_QUERIES: Record<string, string[]> = {
+  ricardo: ['armani anzug', 'giorgio armani anzug', 'armani herrenanzug', 'costume armani', 'complet armani'],
+  tutti: ['armani anzug', 'costume armani', 'complet armani', 'armani herrenanzug'],
+  vinted: [...SUIT_QUERIES, 'armani anzug herren', 'completo armani uomo', 'costume armani homme', 'traje armani hombre'],
+};
+
+export const SUIT_TEMPLATES: Record<string, string> = {
+  vestiaire: 'https://www.vestiairecollective.com/men-clothing/suits/?q={query}',
+  vinted: 'https://www.vinted.com/catalog/1789-suit-sets?search_text={query}',
+};
+
 /** Runs one search synchronously (same code path as a queued search job). */
 export async function runSearchJob(
   env: Env,
@@ -226,6 +255,21 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
         results.push(result);
         // A paused platform (blocked) will refuse the remaining queries too: stop early.
         if (result.error && /paused after a block/.test(result.error)) break;
+      }
+      // Suits (skipped on custom-query runs): same step-per-query pattern,
+      // in each platform's suits section where one exists.
+      if (!event.payload.queries?.length) {
+        const suitQueries = PLATFORM_SUIT_QUERIES[platform] ?? SUIT_QUERIES;
+        const suitTemplate = SUIT_TEMPLATES[platform];
+        for (const query of suitQueries) {
+          const result = await step.do(
+            `suit ${platform}: ${query}`,
+            { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },
+            () => runSearchJob(this.env, platform, query, reason, { label: `suit: ${query}`, ...(suitTemplate ? { urlTemplate: suitTemplate } : {}) }),
+          );
+          results.push(result);
+          if (result.error && /paused after a block/.test(result.error)) break;
+        }
       }
       return results;
     }));

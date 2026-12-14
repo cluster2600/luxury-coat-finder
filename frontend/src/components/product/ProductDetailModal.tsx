@@ -196,7 +196,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
             )}
 
             <div className="mb-4 grid grid-cols-2 gap-4 border-t border-luxury-200 pt-6">
-              <Spec label="Size" value={product.sizeEu ? `EU ${product.sizeEu}` : 'Unknown'} />
+              <Spec label="Size" value={product.sizeEu ? `EU ${product.sizeEu}${product.sizeLength ?? ''}` : 'Unknown'} />
               <Spec label="Length" value={product.lengthCm ? `${product.lengthCm} cm` : 'Unknown'} />
               {product.chestCm ? <Spec label="Chest" value={`${product.chestCm} cm`} /> : null}
               {product.colorPrimary ? <Spec label="Colour" value={product.colorPrimary} /> : null}
