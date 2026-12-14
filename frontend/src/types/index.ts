@@ -132,6 +132,10 @@ export interface Product {
   sourceImageUrls?: string[];
   /** Text read from the listing photos (sewn-in labels and other legible text). */
   labelFacts?: LabelFactsText | null;
+  /** Corrections the photo label reading made to the seller's listing. */
+  labelCorrections?: LabelCorrection[];
+  /** The label in the photos contradicts the seller (composition, size, brand…). */
+  mislabeled?: boolean;
   labelCheckedAt?: string | null;
 
   sellerLocation: string | null;
@@ -184,6 +188,13 @@ export interface ScrapeJob {
   startedAt?: string | null;
   completedAt?: string | null;
   durationMs?: number | null;
+}
+
+/** One correction the photo label reading made to the seller's listing. */
+export interface LabelCorrection {
+  field: string;
+  from: unknown;
+  to: unknown;
 }
 
 /** Text transcribed from a listing's photos by the label reader (Worker queue). */

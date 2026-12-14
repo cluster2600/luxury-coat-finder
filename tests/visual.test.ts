@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cutFromVisual, smallImageUrl, type VisualFacts } from '../src/worker/services/visual-check';
+import { cutFromVisual, isBookPhoto, smallImageUrl, type VisualFacts } from '../src/worker/services/visual-check';
 
 const base: VisualFacts = {
   is_coat: true,
@@ -29,6 +29,25 @@ describe('cutFromVisual', () => {
   it('ignores low-confidence answers and missing facts', () => {
     expect(cutFromVisual({ ...base, length_class: 'hip', confidence: 0.5 })).toBeNull();
     expect(cutFromVisual(null)).toBeNull();
+  });
+});
+
+describe('isBookPhoto', () => {
+  it('detects book and media photos regardless of length confidence', () => {
+    // Real verdicts stored for "Männer in Kamelhaar-Mänteln" listings: the
+    // model saw the book cover (a man in a camel-hair coat) and returned
+    // confidence 0, so the length gate alone let them through.
+    expect(isBookPhoto({ ...base, is_coat: false, garment_type: 'book', length_class: null, presentation: 'other', confidence: 0 })).toBe(true);
+    expect(isBookPhoto({ ...base, is_coat: false, garment_type: 'book cover', length_class: null, presentation: 'other', confidence: 0 })).toBe(true);
+    expect(isBookPhoto({ ...base, garment_type: 'magazine' })).toBe(true);
+    expect(isBookPhoto({ ...base, garment_type: 'Buch' })).toBe(true);
+  });
+
+  it('does not flag garments', () => {
+    expect(isBookPhoto(base)).toBe(false);
+    expect(isBookPhoto({ ...base, garment_type: 'trench coat' })).toBe(false);
+    expect(isBookPhoto({ ...base, garment_type: null })).toBe(false);
+    expect(isBookPhoto(null)).toBe(false);
   });
 });
 

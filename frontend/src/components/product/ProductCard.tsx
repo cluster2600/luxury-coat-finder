@@ -19,6 +19,30 @@ import type { Product, ProductCardProps } from '../../types';
 const HEART_PATH =
   'M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z';
 
+const MISLABELED_FIELD_LABELS: Record<string, string> = {
+  materials: 'composition',
+  size_eu: 'size',
+  brand: 'brand',
+  gender: 'gender',
+  vicuna_hidden: 'hidden vicuña',
+};
+
+/** Red "mislabeled" tag: the label read in the photos contradicts the seller. */
+export const MislabeledBadge = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
+  if (!product.mislabeled) return null;
+  const fields = (product.labelCorrections ?? [])
+    .map(correction => MISLABELED_FIELD_LABELS[correction.field])
+    .filter(Boolean);
+  const title = fields.length > 0
+    ? `Seller mislabeled it — corrected from the label in the photos: ${fields.join(', ')}`
+    : 'Seller mislabeled it — corrected from the label in the photos';
+  return (
+    <Badge variant="danger" size={size} dot title={title}>
+      mislabeled
+    </Badge>
+  );
+};
+
 /** "size unconfirmed" / "length unconfirmed" chips for listings we couldn't verify. */
 export const ConfirmationBadges = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
   const sizeUnknown = product.sizeConfirmed === false;
@@ -126,6 +150,7 @@ export const ProductCard = ({
               ))}
               {product.sizeEu && <Badge size="sm">EU {product.sizeEu}</Badge>}
               {product.lengthCm && <Badge size="sm">{product.lengthCm} cm</Badge>}
+              <MislabeledBadge product={product} />
               <ConfirmationBadges product={product} />
             </div>
           </div>
@@ -166,6 +191,7 @@ export const ProductCard = ({
           <div className="flex justify-between">
             <div className="flex gap-1.5">
               {discount > 0 && <Badge variant="danger" size="sm">-{discount}%</Badge>}
+              <MislabeledBadge product={product} />
               {(product.materialVicunaPct > 0 || product.materialVicunaPct === -1) && (
                 <Badge variant="gold" size="sm" dot title={product.vicunaHidden ? 'Read on the label; the seller does not mention vicuña' : undefined}>
                   {product.vicunaHidden ? 'Hidden vicuña' : 'Vicuña'}

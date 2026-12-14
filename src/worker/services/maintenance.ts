@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { classifyCoat, detectFur, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, detectFur, isFabric, isBookTitle, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
@@ -14,6 +14,8 @@ export interface MaintenanceSummary {
   staleJobs: number;
   /** Listings recognised as cloth lengths (kept apart from coats). */
   fabrics: number;
+  /** Books/media about coats, by title, or photos showing a book. */
+  books: number;
   /** Listings whose text names a fur collar or fur lining. */
   furFromText: number;
   repriced: number;
@@ -48,7 +50,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, furFromText: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, books: 0, furFromText: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -206,6 +208,35 @@ export async function runMaintenance(
     await env.DB.batch(fabrics.map(row => env.DB.prepare('UPDATE products SET is_fabric = 1, is_coat = 0 WHERE id = ?').bind(row.id)));
   }
   summary.fabrics = fabrics.length;
+
+  // 4e. Books *about* coats are not coats: "Männer in Kamelhaar-Mänteln"
+  // (a novel whose cover shows a camel-hair coat) matched the camel-hair
+  // search. By title (token-filtered, so "Bucherer"/"Romania" survive) and
+  // by photo verdicts recorded before the book-photo rule existed.
+  const bookCandidates = await env.DB.prepare(`
+    SELECT id, title FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0 AND (
+      LOWER(title) LIKE '%buch%' OR LOWER(title) LIKE '%book%' OR LOWER(title) LIKE '%roman%'
+      OR LOWER(title) LIKE '%hardcover%' OR LOWER(title) LIKE '%bestseller%' OR LOWER(title) LIKE '%isbn%')
+  `).all<{ id: string; title: string }>();
+  const bookTitles = bookCandidates.results.filter(row => isBookTitle(row.title));
+  if (bookTitles.length) {
+    await env.DB.batch(bookTitles.map(row => env.DB.prepare('UPDATE products SET is_coat = 0 WHERE id = ?').bind(row.id)));
+  }
+  const bookPhotos = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND json_valid(visual_facts) AND (
+      LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%book%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%buch%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%magazine%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%poster%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%dvd%')
+  `).all<{ id: string }>();
+  if (bookPhotos.results.length) {
+    await env.DB.batch(bookPhotos.results.map(row =>
+      env.DB.prepare(`UPDATE products SET is_coat = 0, cut = 'short' WHERE id = ?`).bind(row.id)));
+  }
+  summary.books = bookTitles.length + bookPhotos.results.length;
 
   // 4d. Fur on the collar or inside, from the listing text (photos fill the rest).
   const furRows = await env.DB.prepare(`

@@ -22,7 +22,7 @@ import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateAfterLabelCheck, evaluateProductAlerts } from './alerts';
-import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
+import { applyVisualCheck, cutFromVisual, isBookPhoto, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
 import { applyLabelCheck } from './labels';
 import { applyStyleCheck } from './style';
@@ -1107,6 +1107,12 @@ export async function enrichProduct(
       if (cutFromVisual(visual) === 'short') {
         updates.cut = 'short';
         track(env, 'visual_short', platformId, { productId, note: visual.garment_type ?? '' });
+      }
+      if (isBookPhoto(visual)) {
+        // The photos show a book about coats, not a coat.
+        updates.is_coat = 0;
+        updates.cut = 'short';
+        track(env, 'visual_book', platformId, { productId, note: visual.garment_type ?? '' });
       }
       if (!merged<string | null>('color_primary', product.color_primary) && visual.color) {
         const colour = detectColor(visual.color);

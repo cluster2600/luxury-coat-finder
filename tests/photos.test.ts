@@ -145,6 +145,27 @@ describe('formatProductResponse image URLs', () => {
     ]);
   });
 
+  it('flags mislabeled when the photo label contradicts the seller', () => {
+    const out = formatProductResponse({
+      id: 'vestiaire:9',
+      label_corrections: JSON.stringify([{ field: 'materials', from: { cashmere: -1 }, to: { wool: 100 } }]),
+    } as any);
+    expect(out.mislabeled).toBe(true);
+    expect(out.labelCorrections).toEqual([{ field: 'materials', from: { cashmere: -1 }, to: { wool: 100 } }]);
+  });
+
+  it('does not flag mislabeled for a Milano Vice find alone, or without corrections', () => {
+    const milano = formatProductResponse({
+      id: 'vestiaire:9',
+      label_corrections: JSON.stringify([{ field: 'milano_vice', from: null, to: true }]),
+    } as any);
+    expect(milano.mislabeled).toBe(false);
+
+    const none = formatProductResponse({ id: 'vestiaire:9', label_corrections: null } as any);
+    expect(none.mislabeled).toBe(false);
+    expect(none.labelCorrections).toEqual([]);
+  });
+
   it('exposes the text read from the photos', () => {
     const out = formatProductResponse({
       id: 'grailed:1',

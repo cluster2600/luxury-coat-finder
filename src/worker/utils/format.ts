@@ -77,6 +77,7 @@ function normaliseRow(product: ProductData): Record<string, any> {
     enrichedAt: read('enrichedAt', 'enriched_at', null),
     storedPhotos: read('storedPhotos', 'stored_photos', null),
     labelFacts: read('labelFacts', 'label_facts', null),
+    labelCorrections: read('labelCorrections', 'label_corrections', null),
     labelCheckedAt: read('labelCheckedAt', 'label_checked_at', null),
     duplicateOf: read('duplicateOf', 'duplicate_of', null),
 
@@ -116,6 +117,24 @@ function parseJsonArray(value: unknown): string[] {
   }
 }
 
+function parseJsonObjectArray(value: unknown): Array<Record<string, unknown>> {
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    if (value.trim() === '') return [];
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(parsed)
+    ? parsed.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+    : [];
+}
+
+/** Label-reading corrections that mean the seller mislabeled the listing. */
+const MISLABELED_FIELDS = new Set(['materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden']);
+
 function parseJsonObject(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
   if (typeof value !== 'string' || value.trim() === '') return null;
@@ -153,6 +172,8 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   const imageUrls = parseJsonArray(p.imageUrls);
   const storedPhotos = parseStoredPhotos(p.storedPhotos);
   const labelFacts = parseJsonObject(p.labelFacts);
+  const labelCorrections = parseJsonObjectArray(p.labelCorrections);
+  const mislabeled = labelCorrections.some(correction => MISLABELED_FIELDS.has(String(correction.field)));
   const shipsTo = parseJsonArray(p.shipsTo);
 
   // Displayed photos always go through /img (our R2 copies, fetched and stored
@@ -234,6 +255,10 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     sourceImageUrls: imageUrls.length > 0 ? imageUrls : (p.thumbnailUrl ? [p.thumbnailUrl] : []),
     // Text transcribed from the listing photos (labels and other legible text).
     labelFacts,
+    labelCorrections,
+    // The seller's listing contradicts the label read in the photos
+    // (composition, size, brand/gender, or vicuña they never mentioned).
+    mislabeled,
     labelCheckedAt: p.labelCheckedAt ?? null,
     duplicateOf: p.duplicateOf,
 

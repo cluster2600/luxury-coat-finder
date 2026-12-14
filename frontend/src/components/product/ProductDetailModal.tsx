@@ -4,7 +4,7 @@ import { signInUrl } from '../layout/SignedOutNotice';
 import { ExternalLink, Heart, Package, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
-import { ConfirmationBadges } from './ProductCard';
+import { ConfirmationBadges, MislabeledBadge } from './ProductCard';
 import { ProductImage } from './ProductImage';
 import { api } from '../../utils/api';
 import { displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
@@ -89,7 +89,10 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
           <div className="overflow-y-auto p-6 md:w-1/2 md:p-8">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <Badge variant="luxury" className="mb-2">{platformName}</Badge>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <Badge variant="luxury">{platformName}</Badge>
+                  <MislabeledBadge product={product} size="md" />
+                </div>
                 <h2 className="font-serif text-2xl font-normal text-luxury-950">{product.title}</h2>
                 {product.brand && <p className="mt-1 text-luxury-500">{product.brand}</p>}
               </div>
@@ -127,7 +130,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
               </div>
             )}
 
-            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelTextLines.length > 0) && (
+            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelTextLines.length > 0 || (product.labelCorrections?.length ?? 0) > 0) && (
               <div className="mb-6 border-t border-luxury-200 pt-6">
                 <h3 className="mb-1 text-sm font-medium text-luxury-700">Text read from photos</h3>
                 <p className="mb-3 text-xs text-luxury-500">Transcribed from the listing photos — sewn-in labels first, then any other legible text.</p>
@@ -135,6 +138,12 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                   {labelFacts?.brand_text && <p><span className="font-medium text-luxury-900">Brand label:</span> {labelFacts.brand_text}</p>}
                   {labelFacts?.composition_text && <p><span className="font-medium text-luxury-900">Composition label:</span> {labelFacts.composition_text}</p>}
                   {labelFacts?.size_text && <p><span className="font-medium text-luxury-900">Size label:</span> {labelFacts.size_text}</p>}
+                  {(product.labelCorrections ?? []).map((correction, i) => (
+                    <p key={i}>
+                      <span className="font-medium text-red-700">Mislabeled {CORRECTION_FIELD_LABELS[correction.field] ?? correction.field}:</span>{' '}
+                      {formatCorrectionValue(correction.from)} → {formatCorrectionValue(correction.to)}
+                    </p>
+                  ))}
                   {labelTextLines.map((line, i) => (
                     <p key={i} className="break-words">{line}</p>
                   ))}
@@ -205,6 +214,27 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
     </div>
   );
 };
+
+const CORRECTION_FIELD_LABELS: Record<string, string> = {
+  materials: 'composition',
+  size_eu: 'size',
+  brand: 'brand',
+  gender: 'gender',
+  vicuna_hidden: 'vicuña',
+  milano_vice: 'boutique label',
+};
+
+function formatCorrectionValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (typeof value === 'object') {
+    const parts = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== 0 && v !== null && v !== undefined)
+      .map(([k, v]) => (typeof v === 'number' && v < 0 ? k : `${k} ${v}%`));
+    return parts.length > 0 ? parts.join(', ') : '—';
+  }
+  return String(value);
+}
 
 const Spec = ({ label, value }: { label: string; value: string }) => (
   <div className="rounded-xl bg-luxury-50 p-3">
