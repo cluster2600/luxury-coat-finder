@@ -83,12 +83,19 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
   // "G. Armani exclusive for MILANO VICE" boutique label read in the photos.
   if (styles.includes('milano_vice')) conditions.push('milano_vice = 1');
-  // Seller mislabeled the listing: the label read in the photos corrected
-  // composition, size, brand/gender, or revealed hidden vicuña.
+  // Seller mislabeled the listing: a label correction that contradicts an
+  // existing seller value (filling a missing one does not count), or a
+  // hidden-vicuña find. Mirrors contradictsSellerValue in utils/format.ts.
   if (styles.includes('mislabeled')) {
     conditions.push(`json_valid(label_corrections) AND EXISTS (
       SELECT 1 FROM json_each(label_corrections) AS lc
-      WHERE json_extract(lc.value, '$.field') IN ('materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden'))`);
+      WHERE json_extract(lc.value, '$.field') = 'vicuna_hidden'
+        OR (json_extract(lc.value, '$.field') = 'materials'
+          AND json_type(lc.value, '$.from') = 'object'
+          AND EXISTS (SELECT 1 FROM json_each(lc.value, '$.from') AS fv WHERE CAST(fv.value AS REAL) <> 0))
+        OR (json_extract(lc.value, '$.field') IN ('size_eu', 'brand', 'gender')
+          AND json_extract(lc.value, '$.from') IS NOT NULL
+          AND json_extract(lc.value, '$.from') <> ''))`);
   }
 
   // Black is excluded by default; pass excludedColors=none to include everything.

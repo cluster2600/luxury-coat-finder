@@ -251,9 +251,12 @@ export class ScrapeRunWorkflow extends WorkflowEntrypoint<Env, ScrapeRunParams> 
       );
       // Governor-busy is backpressure, not an empty page: the 90 s slot wait
       // is shorter than Vinted's 180 s spacing, so a busy result (found 0)
-      // would otherwise end the crawl here. Retry the same page a few times
-      // (each attempt its own durable step) before treating it as empty.
+      // would otherwise end the crawl here. Wait out the reported retry
+      // interval, then resubmit the same page (each attempt its own durable
+      // step) a few times before treating it as empty.
       for (let attempt = 1; attempt <= 3 && result.error && /is busy; retry/.test(result.error); attempt++) {
+        const waitMinutes = Math.min(Math.max(Number(/retry in (\d+) min/.exec(result.error)?.[1] ?? 2), 1), 10);
+        await step.sleep(`vinted busy wait p${page} ${attempt}`, `${waitMinutes} minutes`);
         result = await step.do(
           `vinted coats category p${page} retry ${attempt}`,
           { retries: { limit: 2, delay: '2 minutes', backoff: 'exponential' }, timeout: '10 minutes' },

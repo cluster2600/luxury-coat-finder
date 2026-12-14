@@ -197,6 +197,33 @@ describe('formatProductResponse image URLs', () => {
     expect(out.labelCorrections).toEqual([{ field: 'materials', from: { cashmere: -1 }, to: { wool: 100 } }]);
   });
 
+  it('does not flag mislabeled when the label only fills missing data', () => {
+    const fills = formatProductResponse({
+      id: 'vestiaire:9',
+      label_corrections: JSON.stringify([
+        { field: 'materials', from: {}, to: { wool: 100 } },
+        { field: 'size_eu', from: null, to: '52' },
+        { field: 'brand', to: 'Kiton' },
+        { field: 'gender', from: null, to: 'women' },
+      ]),
+    } as any);
+    expect(fills.mislabeled).toBe(false);
+  });
+
+  it('flags mislabeled when a correction contradicts a seller value or finds hidden vicuna', () => {
+    const genderFlip = formatProductResponse({
+      id: 'vestiaire:9',
+      label_corrections: JSON.stringify([{ field: 'gender', from: 'men', to: 'women' }]),
+    } as any);
+    expect(genderFlip.mislabeled).toBe(true);
+
+    const vicuna = formatProductResponse({
+      id: 'vestiaire:9',
+      label_corrections: JSON.stringify([{ field: 'vicuna_hidden', from: null, to: true }]),
+    } as any);
+    expect(vicuna.mislabeled).toBe(true);
+  });
+
   it('does not flag mislabeled for a Milano Vice find alone, or without corrections', () => {
     const milano = formatProductResponse({
       id: 'vestiaire:9',

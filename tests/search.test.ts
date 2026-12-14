@@ -79,7 +79,9 @@ describe('buildSearchQuery', () => {
 
   it('filters on the mislabeled corrections flag', () => {
     const { query } = buildSearchQuery({ styles: ['mislabeled'] });
-    expect(query).toContain("json_extract(lc.value, '$.field') IN ('materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden')");
+    expect(query).toContain("json_extract(lc.value, '$.field') = 'vicuna_hidden'");
+    expect(query).toContain("json_extract(lc.value, '$.field') IN ('size_eu', 'brand', 'gender')");
+    expect(query).toContain("json_extract(lc.value, '$.from') IS NOT NULL");
     expect(buildSearchQuery({}).query).not.toContain('label_corrections');
   });
 

@@ -132,8 +132,26 @@ function parseJsonObjectArray(value: unknown): Array<Record<string, unknown>> {
     : [];
 }
 
-/** Label-reading corrections that mean the seller mislabeled the listing. */
-const MISLABELED_FIELDS = new Set(['materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden']);
+/**
+ * Does this label-reading correction contradict a seller claim, rather than
+ * merely fill a gap? Filling a missing size/brand/composition is not
+ * mislabeling; hidden vicuña is a deliberate find and always counts.
+ * Mirrored by the `styles=mislabeled` condition in utils/search.ts.
+ */
+function contradictsSellerValue(correction: Record<string, unknown>): boolean {
+  const field = String(correction.field);
+  if (field === 'vicuna_hidden') return true;
+  if (field === 'materials') {
+    const from = correction.from;
+    return Boolean(from && typeof from === 'object' && !Array.isArray(from)
+      && Object.values(from as Record<string, unknown>).some(value => Number(value) !== 0));
+  }
+  if (field === 'size_eu' || field === 'brand' || field === 'gender') {
+    const from = correction.from;
+    return from !== null && from !== undefined && from !== '';
+  }
+  return false;
+}
 
 function parseJsonObject(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
@@ -173,7 +191,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   const storedPhotos = parseStoredPhotos(p.storedPhotos);
   const labelFacts = parseJsonObject(p.labelFacts);
   const labelCorrections = parseJsonObjectArray(p.labelCorrections);
-  const mislabeled = labelCorrections.some(correction => MISLABELED_FIELDS.has(String(correction.field)));
+  const mislabeled = labelCorrections.some(contradictsSellerValue);
   const shipsTo = parseJsonArray(p.shipsTo);
 
   // Displayed photos always go through /img (our R2 copies, fetched and stored
