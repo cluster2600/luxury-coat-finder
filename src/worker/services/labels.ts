@@ -66,11 +66,17 @@ export async function labelPhoto(env: Pick<Env, 'IMAGES'>, url: string): Promise
     if (!(response.headers.get('content-type') || 'image/').startsWith('image/')) return null;
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) return null;
-    const stream = new Response(bytes).body as any;
-    const result = await env.IMAGES.input(stream)
-      .transform({ width: 1024, height: 1024, fit: 'scale-down' })
-      .output({ format: 'image/jpeg', quality: 80 });
-    return `data:image/jpeg;base64,${toBase64(new Uint8Array(await result.response().arrayBuffer()))}`;
+    const type = (response.headers.get('content-type') || 'image/jpeg').split(';')[0];
+    try {
+      const result = await env.IMAGES.input(new Blob([bytes], { type }) as any)
+        .transform({ width: 1024, height: 1024, fit: 'scale-down' })
+        .output({ format: 'image/jpeg', quality: 80 });
+      return `data:image/jpeg;base64,${toBase64(new Uint8Array(await result.response().arrayBuffer()))}`;
+    } catch {
+      // Images transform unavailable: the model can read the fetched photo
+      // as-is (CDN renditions are already sized) instead of getting nothing.
+      return `data:${type};base64,${toBase64(bytes)}`;
+    }
   } catch {
     return null;
   }

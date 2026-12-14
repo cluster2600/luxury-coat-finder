@@ -18,6 +18,7 @@ interface Props {
 export const ProductDetailModal = ({ product, onClose }: Props) => {
   const owner = useOwner();
   const [history, setHistory] = useState<Array<{ price_cents: number; currency: string; recorded_at: string }>>([]);
+  const [imgFallback, setImgFallback] = useState(false);
   const [busy, setBusy] = useState(false);
   const isSaved = owner.savedIds.has(product.id);
   const materialLabels = getMaterialLabels(product);
@@ -64,7 +65,12 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
           <div className="relative md:w-1/2">
             <div className="aspect-[3/4] bg-luxury-100">
               {product.imageUrls?.[0] || product.thumbnailUrl ? (
-                <img src={product.imageUrls?.[0] || product.thumbnailUrl || ''} alt={product.title} className="h-full w-full object-cover" />
+                <img
+                  src={imgFallback ? (product.sourceImageUrls?.[0] || '') : (product.imageUrls?.[0] || product.thumbnailUrl || '')}
+                  alt={product.title}
+                  className="h-full w-full object-cover"
+                  onError={() => { if (!imgFallback && product.sourceImageUrls?.[0]) setImgFallback(true); }}
+                />
               ) : (
                 <div className="flex h-full items-center justify-center">
                   <Package className="h-12 w-12 text-luxury-300" />

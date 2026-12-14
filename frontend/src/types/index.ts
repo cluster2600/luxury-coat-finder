@@ -128,6 +128,8 @@ export interface Product {
 
   imageUrls: string[];
   thumbnailUrl: string | null;
+  /** Platform CDN originals, used when a stored (/img) photo fails to load. */
+  sourceImageUrls?: string[];
 
   sellerLocation: string | null;
   shipsTo: string[];

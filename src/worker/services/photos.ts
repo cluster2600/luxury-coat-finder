@@ -13,8 +13,8 @@ const MAX_PHOTO_BYTES = 5_000_000;
 export const photoKey = (productId: string, index: number) => `photos/${productId}/${index}`;
 export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
-  // if broken photos ever get cached again.
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=2`;
+  // if broken photos ever get cached again (v3: /img returned 500s).
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=3`;
 
 /** Ask the source CDN for a large rendition where its URL format allows it. */
 export function largeImageUrl(url: string): string {
@@ -87,13 +87,22 @@ export async function storedPhotoDataUris(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, k
   for (const key of keys.slice(0, limit)) {
     const object = await env.PHOTOS.get(key);
     if (!object) continue;
-    const result = await env.IMAGES.input(object.body as any)
-      .transform({ width: 512, height: 512, fit: 'scale-down' })
-      .output({ format: 'image/jpeg', quality: 80 });
-    const bytes = new Uint8Array(await result.response().arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    uris.push(`data:image/jpeg;base64,${btoa(binary)}`);
+    const original = new Uint8Array(await object.arrayBuffer());
+    const toDataUri = (bytes: Uint8Array, type: string) => {
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return `data:${type};base64,${btoa(binary)}`;
+    };
+    try {
+      const result = await env.IMAGES.input(new Blob([original], { type: object.httpMetadata?.contentType ?? 'image/jpeg' }) as any)
+        .transform({ width: 512, height: 512, fit: 'scale-down' })
+        .output({ format: 'image/jpeg', quality: 80 });
+      uris.push(toDataUri(new Uint8Array(await result.response().arrayBuffer()), 'image/jpeg'));
+    } catch {
+      // Resizing failed (e.g. Images transform unavailable): the vision model
+      // can read the stored original instead of getting no photo at all.
+      uris.push(toDataUri(original, object.httpMetadata?.contentType ?? 'image/jpeg'));
+    }
   }
   return uris;
 }
@@ -117,12 +126,28 @@ export async function servePhoto(request: Request, env: Pick<Env, 'PHOTOS' | 'IM
   const object = await env.PHOTOS.get(photoKey(productId, index));
   if (!object) return new Response('Not found', { status: 404 });
 
-  const result = await env.IMAGES.input(object.body as any)
-    .transform({ width, fit: 'scale-down' })
-    .output({ format: 'image/webp', quality: 82 });
-  const response = result.response({
-    headers: { 'Cache-Control': 'public, max-age=604800, immutable' },
-  }) as unknown as Response;
-  ctx.waitUntil(cache.put(cacheKey, response.clone()));
-  return response;
+  const headers = {
+    'Cache-Control': 'public, max-age=604800, immutable',
+    'Content-Type': object.httpMetadata?.contentType ?? 'image/jpeg',
+  };
+  try {
+    const bytes = await object.arrayBuffer();
+    const result = await env.IMAGES.input(new Blob([bytes], { type: headers['Content-Type'] }) as any)
+      .transform({ width, fit: 'scale-down' })
+      .output({ format: 'image/webp', quality: 82 });
+    const transformed = result.response({ headers }) as unknown as Response;
+    // Copy so downstream middleware (secureHeaders) can set headers: responses
+    // from the Images binding can carry immutable headers, and returning one
+    // as-is made /img answer 500 for every stored photo.
+    const response = new Response(transformed.body, transformed);
+    ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => undefined));
+    return response;
+  } catch (error) {
+    // Resizing is an optimisation, never a reason to break the photo: serve
+    // the stored original when the transform (or cache) fails.
+    console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, error);
+    const bytes = await object.arrayBuffer().catch(() => null);
+    if (!bytes) return new Response('Not found', { status: 404 });
+    return new Response(bytes, { headers });
+  }
 }
