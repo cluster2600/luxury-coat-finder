@@ -285,8 +285,28 @@ export function isFabric(title: string): boolean {
   return !GARMENT_WORDS.test(rest);
 }
 
+const BOOK_TOKENS = new Set([
+  'buch', 'bücher', 'buecher', 'book', 'books', 'ebook', 'roman', 'romane', 'novel', 'novels',
+  'novelle', 'hardcover', 'softcover', 'hörbuch', 'hoerbuch', 'audiobuch', 'bestseller', 'isbn',
+]);
+
+/**
+ * A book (or other media) whose title merely talks about coats —
+ * "Männer in Kamelhaar-Mänteln – Elke Heidenreich – Hardcover" is a book
+ * about camel-hair coats, not a coat. German compounds with "-buch" inside
+ * count (Taschenbuch, Pixibuch, Taschenbuchsammlung); words merely starting
+ * with "buch" do not ("Bucherer" watches, "Buchse" socket, "Romania").
+ */
+export function isBookTitle(title: string): boolean {
+  if (!title) return false;
+  const tokens = title.toLowerCase().split(/[^\p{L}]+/iu).filter(Boolean);
+  return tokens.some(token =>
+    BOOK_TOKENS.has(token) || token.startsWith('isbn') || (token.includes('buch') && !token.startsWith('buch')));
+}
+
 export function classifyCoat(title: string): boolean | null {
   if (!title) return null;
+  if (isBookTitle(title)) return false;
   // "Sport coat" and "suit coat" are tailored jackets, not overcoats.
   if (/sport[\s-]*coat|suit[\s-]*coat|coatigan|coat[\s-]*hanger/iu.test(title) && !/overcoat|topcoat/iu.test(title)) return false;
   if (COAT_WORDS.test(title)) return true;

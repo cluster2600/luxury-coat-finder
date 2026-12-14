@@ -91,6 +91,12 @@ statsRoute.get('/health', async (c) => {
         SUM(size_eu IS NOT NULL) AS size_known,
         SUM(length_cm IS NOT NULL) AS length_known,
         SUM(visual_checked_at IS NOT NULL) AS photo_checked,
+        SUM(stored_photos IS NOT NULL) AS photos_stored,
+        SUM(label_checked_at IS NOT NULL) AS label_checked,
+        SUM(enriched_at IS NOT NULL AND label_checked_at IS NULL) AS awaiting_label,
+        SUM(label_corrections IS NOT NULL AND json_valid(label_corrections) AND json_array_length(label_corrections) > 0) AS corrections,
+        SUM(duplicate_of IS NOT NULL) AS duplicates_hidden,
+        SUM(is_coat = 0) AS not_coats,
         SUM((is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short') AND is_black = 0) AS candidates
       FROM products WHERE is_active = 1 AND is_sold = 0 GROUP BY platform_id
     `).all<Record<string, number | string>>();

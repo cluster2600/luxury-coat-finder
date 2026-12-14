@@ -1,7 +1,7 @@
 import type { Env } from '../types';
 import { runAi } from '../utils/ai';
 import { extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, MATERIAL_PRESENT_UNKNOWN, normaliseBrand, parseExplicitEuSize, parseSizeField } from '../utils/parse';
-import { largeImageUrl } from './photos';
+import { fetchPhotoBytes, parseStoredPhotos, photoKey, storedPhotoDataUri, storedPhotoIndex } from './photos';
 import { VISION_MODEL } from './visual-check';
 
 /**
@@ -38,7 +38,7 @@ export interface LabelCorrection {
 }
 
 const PROMPT = `These are photos of ONE second-hand garment. Some may show sewn-in labels: brand label, size label, composition/care label.
-Transcribe only what is printed on labels. Never guess from the garment itself. Reply with JSON only:
+Transcribe only text that is actually printed or shown in the photo: label text, tags, stamps, and any other legible printed or overlaid text (as a label with kind "other"). Never guess from the garment itself, and never describe the garment. Reply with JSON only:
 {"labels": [{"photo": number, "kind": "brand"|"size"|"composition"|"care"|"other", "text": string}],
  "composition_text": string|null, "size_text": string|null, "brand_text": string|null}
 - photo: the photo's number as given below.
@@ -57,28 +57,19 @@ function toBase64(bytes: Uint8Array): string {
 
 /** A listing photo at 1024 px (labels need the resolution), as a JPEG data URI. */
 export async function labelPhoto(env: Pick<Env, 'IMAGES'>, url: string): Promise<string | null> {
+  const fetched = await fetchPhotoBytes(url, MAX_IMAGE_BYTES, { cf: { cacheTtl: 86400 } } as RequestInit);
+  if (!fetched) return null;
+  const bytes = new Uint8Array(fetched.bytes);
   try {
-    const response = await fetch(largeImageUrl(url), {
-      headers: { Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
-      cf: { cacheTtl: 86400 },
-    } as RequestInit);
-    if (!response.ok || !response.body) return null;
-    if (!(response.headers.get('content-type') || 'image/').startsWith('image/')) return null;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) return null;
-    const type = (response.headers.get('content-type') || 'image/jpeg').split(';')[0];
-    try {
-      const result = await env.IMAGES.input(new Blob([bytes], { type }) as any)
-        .transform({ width: 1024, height: 1024, fit: 'scale-down' })
-        .output({ format: 'image/jpeg', quality: 80 });
-      return `data:image/jpeg;base64,${toBase64(new Uint8Array(await result.response().arrayBuffer()))}`;
-    } catch {
-      // Images transform unavailable: the model can read the fetched photo
-      // as-is (CDN renditions are already sized) instead of getting nothing.
-      return `data:${type};base64,${toBase64(bytes)}`;
-    }
+    const stream = new Blob([bytes], { type: fetched.type }).stream() as ReadableStream<Uint8Array>;
+    const result = await env.IMAGES.input(stream as any)
+      .transform({ width: 1024, height: 1024, fit: 'scale-down' })
+      .output({ format: 'image/jpeg', quality: 80 });
+    return `data:image/jpeg;base64,${toBase64(new Uint8Array(await result.response().arrayBuffer()))}`;
   } catch {
-    return null;
+    // Images transform unavailable: the model can read the fetched photo
+    // as-is (CDN renditions are already sized) instead of getting nothing.
+    return `data:${fetched.type};base64,${toBase64(bytes)}`;
   }
 }
 
@@ -174,13 +165,15 @@ interface LabelRow {
   gender: string | null;
   size_eu: string | null;
   image_urls: string | null;
+  thumbnail_url?: string | null;
+  stored_photos?: string | null;
   [key: string]: unknown;
 }
 
 /** Reads the labels of one listing and applies the corrections. */
-export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS'>, productId: string): Promise<LabelCorrection[]> {
+export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS' | 'PHOTOS'>, productId: string): Promise<LabelCorrection[]> {
   const row = await env.DB.prepare(`
-    SELECT id, title, brand, gender, size_eu, image_urls, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
+    SELECT id, title, brand, gender, size_eu, image_urls, thumbnail_url, stored_photos, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
     FROM products WHERE id = ?
   `).bind(productId).first<LabelRow>();
   if (!row) return [];
@@ -191,10 +184,29 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   } catch {
     urls = [];
   }
-  // Photo 1 is the garment; labels are usually among the last photos.
-  const numbered = urls.map((url, i) => ({ url, n: i + 1 })).slice(1).reverse();
+  if (urls.length === 0 && row.thumbnail_url) urls = [row.thumbnail_url];
+
+  // Every photo is read, latest first: labels are usually among the last
+  // photos, but photo 1 (and single-photo listings) are included too.
+  // Stored R2 copies are preferred — platform CDNs may refuse the fetch
+  // (Vestiaire 403s) even though we hold the photo.
+  const storedByIndex = new Map<number, string>();
+  for (const key of parseStoredPhotos(row.stored_photos)) {
+    const index = storedPhotoIndex(key);
+    if (index !== null) storedByIndex.set(index, key);
+  }
+  const indexes = [...new Set([...urls.map((_, i) => i), ...storedByIndex.keys()])].sort((a, b) => a - b);
+  const numbered = indexes
+    .map(index => ({ n: index + 1, url: urls[index] as string | undefined, key: storedByIndex.get(index) ?? photoKey(productId, index) }))
+    .reverse();
+  const uriForPhoto = async (p: { url?: string; key: string }): Promise<string | null> =>
+    (await storedPhotoDataUri(env, p.key, 1024)) ?? (p.url ? await labelPhoto(env, p.url) : null);
 
   const facts: LabelFacts = { composition_text: null, size_text: null, brand_text: null, text: '', photos: [] };
+  // Whether any photo actually reached the model. When none did (every fetch
+  // refused), the listing must NOT be marked checked: it stays queued and is
+  // retried once its photos are stored.
+  let attempted = false;
   // Armani candidates keep reading batches: the boutique label is often not in
   // the first photos read, and stopping at composition+size would miss it.
   const armaniCandidate = /armani/i.test(`${row.title} ${row.brand || ''}`);
@@ -202,9 +214,10 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     const milanoFound = hasMilanoViceLabel(facts.brand_text, facts.composition_text, facts.text);
     if (facts.composition_text && facts.size_text && (milanoFound || !armaniCandidate)) break;
     const batch = numbered.slice(b * BATCH, (b + 1) * BATCH);
-    const images = (await Promise.all(batch.map(async p => ({ n: p.n, uri: await labelPhoto(env, p.url) }))))
+    const images = (await Promise.all(batch.map(async p => ({ n: p.n, uri: await uriForPhoto(p) }))))
       .filter((p): p is { n: number; uri: string } => Boolean(p.uri));
     if (images.length === 0) continue;
+    attempted = true;
     try {
       const result = await runAi(env, VISION_MODEL, {
         messages: [{
@@ -227,6 +240,11 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     } catch (error) {
       console.warn('Label check failed:', error);
     }
+  }
+
+  if (!attempted) {
+    console.warn(`Label check for ${productId}: no photo could be loaded, leaving it unchecked for a later retry`);
+    return [];
   }
 
   const corrections: LabelCorrection[] = [];

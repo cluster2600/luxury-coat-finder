@@ -21,6 +21,8 @@ interface SearchFiltersProps {
   onToggle: () => void;
   hasActiveFilters: boolean;
   resultsCount: number;
+  /** Brands present in the catalogue with listing counts (from /api/products/facets). */
+  brandFacets?: Array<{ brand: string; count: number }>;
 }
 
 const MATERIALS: { value: MaterialType; label: string; icon: string }[] = [
@@ -58,6 +60,7 @@ const PLATFORMS = [
   { id: 'ricardo', name: 'Ricardo (CH)' },
   { id: 'tutti', name: 'tutti.ch (CH)' },
   { id: 'sanpetuna', name: 'Sanpetuna' },
+  { id: 'ebay', name: 'eBay' },
 ];
 
 const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
@@ -68,14 +71,16 @@ const STYLES = [
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
   { value: 'milano_vice', label: 'Milano Vice label', hint: '“G. Armani exclusive for MILANO VICE” boutique label read in the photos' },
+  { value: 'mislabeled', label: 'Mislabeled by seller', hint: 'The label in the photos contradicts the listing (composition, size, brand) — red tag' },
   { value: 'fur', label: 'Fur collar / lining', hint: 'Real fur on the collar or inside (mink, fox, astrakhan…)' },
   { value: 'vicuna_fabric', label: 'Vicuña fabric', hint: 'Cloth lengths for a tailor, instead of coats' },
 ];
 
-type TabKey = 'materials' | 'style' | 'size' | 'color' | 'price' | 'condition' | 'platforms';
+type TabKey = 'materials' | 'brands' | 'style' | 'size' | 'color' | 'price' | 'condition' | 'platforms';
 
 const TABS: { key: TabKey; label: string; icon: typeof Sparkles }[] = [
   { key: 'materials', label: 'Materials', icon: Sparkles },
+  { key: 'brands', label: 'Brands', icon: Tag },
   { key: 'style', label: 'Style', icon: Tag },
   { key: 'size', label: 'Size', icon: Ruler },
   { key: 'color', label: 'Color', icon: Palette },
@@ -95,10 +100,13 @@ export const SearchFilters = ({
   onToggle,
   hasActiveFilters,
   resultsCount,
+  brandFacets,
 }: SearchFiltersProps) => {
   const [activeTab, setActiveTab] = useState<TabKey>('materials');
+  const [brandQuery, setBrandQuery] = useState('');
 
   const materials = filters.materials ?? [];
+  const brands = filters.preferredBrands ?? [];
   const excludedColors = filters.excludedColors ?? [];
   const conditions = filters.preferredConditions ?? [];
   const platforms = filters.platforms ?? [];
@@ -127,6 +135,8 @@ export const SearchFilters = ({
     switch (key) {
       case 'materials':
         return materials.length;
+      case 'brands':
+        return brands.length;
       case 'style':
         return styles.length;
       case 'size':
@@ -141,6 +151,15 @@ export const SearchFilters = ({
         return platforms.length;
     }
   };
+
+  // Brands selected (e.g. from a shared URL) that the facet list does not
+  // know about stay visible and checked, ahead of the catalogue brands.
+  const facetNames = new Set((brandFacets ?? []).map(row => row.brand));
+  const brandQueryLower = brandQuery.trim().toLowerCase();
+  const visibleBrands: Array<{ brand: string; count?: number }> = [
+    ...brands.filter(brand => !facetNames.has(brand)).map(brand => ({ brand })),
+    ...(brandFacets ?? []).filter(row => !brandQueryLower || row.brand.toLowerCase().includes(brandQueryLower)),
+  ];
 
   const content = (
     <>
@@ -198,6 +217,52 @@ export const SearchFilters = ({
                 );
               })}
             </div>
+          </Section>
+        )}
+
+        {activeTab === 'brands' && (
+          <Section title="Brands" description="Leave empty for all brands. Counts are listings per brand in the catalogue.">
+            <input
+              type="search"
+              value={brandQuery}
+              onChange={e => setBrandQuery(e.target.value)}
+              placeholder="Filter brands…"
+              aria-label="Filter brands"
+              className="w-full rounded-lg border border-luxury-300 bg-white px-3 py-2 text-sm text-luxury-800 focus:outline-none focus:ring-2 focus:ring-luxury-400"
+            />
+            {brandFacets === undefined ? (
+              <p className="text-sm text-luxury-500">Loading brands…</p>
+            ) : visibleBrands.length === 0 ? (
+              <p className="text-sm text-luxury-500">No brands match.</p>
+            ) : (
+              <div className="max-h-80 space-y-1 overflow-y-auto pr-1">
+                {visibleBrands.map(({ brand, count }) => {
+                  const checked = brands.includes(brand);
+                  return (
+                    <label
+                      key={brand}
+                      className={cn(
+                        'flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors',
+                        checked
+                          ? 'border-luxury-800 bg-luxury-50'
+                          : 'border-transparent hover:bg-luxury-50'
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onFiltersChange({ preferredBrands: toggleValue(brands, brand), page: 1 })}
+                        className="h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
+                      />
+                      <span className="text-luxury-800">{brand}</span>
+                      {count !== undefined && (
+                        <span className="ml-auto text-xs text-luxury-400">{count}</span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </Section>
         )}
 

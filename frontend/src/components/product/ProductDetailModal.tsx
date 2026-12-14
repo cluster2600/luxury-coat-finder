@@ -4,9 +4,10 @@ import { signInUrl } from '../layout/SignedOutNotice';
 import { ExternalLink, Heart, Package, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
-import { ConfirmationBadges } from './ProductCard';
+import { ConfirmationBadges, MislabeledBadge } from './ProductCard';
+import { ProductImage } from './ProductImage';
 import { api } from '../../utils/api';
-import { displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
+import { cn, displayPrice, formatDate, formatPrice, getMaterialLabels, sourcePrice } from '../../utils/format';
 import { useOwner } from '../../hooks/useOwner';
 import type { Product } from '../../types';
 
@@ -18,12 +19,32 @@ interface Props {
 export const ProductDetailModal = ({ product, onClose }: Props) => {
   const owner = useOwner();
   const [history, setHistory] = useState<Array<{ price_cents: number; currency: string; recorded_at: string }>>([]);
-  const [imgFallback, setImgFallback] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [photoIndex, setPhotoIndex] = useState(0);
   const isSaved = owner.savedIds.has(product.id);
   const materialLabels = getMaterialLabels(product);
   const source = sourcePrice(product);
   const platformName = product.platform?.displayName || product.platformId;
+
+  // Text transcribed from the listing photos. The joined transcription
+  // repeats the dedicated fields, so only its extra pieces are listed apart.
+  const labelFacts = product.labelFacts;
+  const labelFieldValues = [labelFacts?.composition_text, labelFacts?.size_text, labelFacts?.brand_text].filter(Boolean) as string[];
+  const labelTextLines = (labelFacts?.text || '')
+    .split(' | ')
+    .map(line => line.trim())
+    .filter(line => line && !labelFieldValues.includes(line));
+
+  // Photo gallery: each displayed photo with its own fallback chain
+  // (our /img copy first, then that photo's platform original).
+  const galleryUrls = product.imageUrls?.length ? product.imageUrls : (product.sourceImageUrls ?? []);
+  const activePhoto = galleryUrls.length > 0 ? Math.min(photoIndex, galleryUrls.length - 1) : 0;
+  const photoProduct = (index: number): Product => ({
+    ...product,
+    thumbnailUrl: galleryUrls[index] ?? null,
+    imageUrls: galleryUrls[index] ? [galleryUrls[index]] : [],
+    sourceImageUrls: product.sourceImageUrls?.[index] ? [product.sourceImageUrls[index]] : [],
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -31,6 +52,10 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
       if (!cancelled && Array.isArray(res.data)) setHistory(res.data);
     });
     return () => { cancelled = true; };
+  }, [product.id]);
+
+  useEffect(() => {
+    setPhotoIndex(0);
   }, [product.id]);
 
   useEffect(() => {
@@ -64,25 +89,54 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
         <div className="flex flex-col md:flex-row">
           <div className="relative md:w-1/2">
             <div className="aspect-[3/4] bg-luxury-100">
-              {product.imageUrls?.[0] || product.thumbnailUrl ? (
-                <img
-                  src={imgFallback ? (product.sourceImageUrls?.[0] || '') : (product.imageUrls?.[0] || product.thumbnailUrl || '')}
-                  alt={product.title}
-                  className="h-full w-full object-cover"
-                  onError={() => { if (!imgFallback && product.sourceImageUrls?.[0]) setImgFallback(true); }}
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center">
-                  <Package className="h-12 w-12 text-luxury-300" />
-                </div>
-              )}
+              <ProductImage
+                product={photoProduct(activePhoto)}
+                eager
+                className="h-full w-full object-cover"
+                fallback={(
+                  <div className="flex h-full items-center justify-center">
+                    <Package className="h-12 w-12 text-luxury-300" />
+                  </div>
+                )}
+              />
             </div>
+            {galleryUrls.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto bg-white p-3" aria-label="Listing photos">
+                {galleryUrls.map((url, i) => (
+                  <button
+                    key={`${url}-${i}`}
+                    type="button"
+                    onClick={() => setPhotoIndex(i)}
+                    aria-label={`Photo ${i + 1}`}
+                    aria-pressed={i === activePhoto}
+                    className={cn(
+                      'h-16 w-12 flex-shrink-0 overflow-hidden rounded-md',
+                      i === activePhoto ? 'ring-2 ring-luxury-800' : 'opacity-60 hover:opacity-100',
+                    )}
+                  >
+                    <ProductImage
+                      product={photoProduct(i)}
+                      alt=""
+                      className="h-full w-full object-cover"
+                      fallback={(
+                        <div className="flex h-full w-full items-center justify-center bg-luxury-100">
+                          <Package className="h-4 w-4 text-luxury-300" />
+                        </div>
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="overflow-y-auto p-6 md:w-1/2 md:p-8">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <Badge variant="luxury" className="mb-2">{platformName}</Badge>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <Badge variant="luxury">{platformName}</Badge>
+                  <MislabeledBadge product={product} size="md" />
+                </div>
                 <h2 className="font-serif text-2xl font-normal text-luxury-950">{product.title}</h2>
                 {product.brand && <p className="mt-1 text-luxury-500">{product.brand}</p>}
               </div>
@@ -115,6 +169,27 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                 <div className="flex flex-wrap gap-2">
                   {materialLabels.map(label => (
                     <Badge key={label} variant="material">{label}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelTextLines.length > 0 || (product.labelCorrections?.length ?? 0) > 0) && (
+              <div className="mb-6 border-t border-luxury-200 pt-6">
+                <h3 className="mb-1 text-sm font-medium text-luxury-700">Text read from photos</h3>
+                <p className="mb-3 text-xs text-luxury-500">Transcribed from the listing photos — sewn-in labels first, then any other legible text.</p>
+                <div className="space-y-2 text-sm text-luxury-700">
+                  {labelFacts?.brand_text && <p><span className="font-medium text-luxury-900">Brand label:</span> {labelFacts.brand_text}</p>}
+                  {labelFacts?.composition_text && <p><span className="font-medium text-luxury-900">Composition label:</span> {labelFacts.composition_text}</p>}
+                  {labelFacts?.size_text && <p><span className="font-medium text-luxury-900">Size label:</span> {labelFacts.size_text}</p>}
+                  {(product.labelCorrections ?? []).map((correction, i) => (
+                    <p key={i}>
+                      <span className="font-medium text-red-700">Mislabeled {CORRECTION_FIELD_LABELS[correction.field] ?? correction.field}:</span>{' '}
+                      {formatCorrectionValue(correction.from)} → {formatCorrectionValue(correction.to)}
+                    </p>
+                  ))}
+                  {labelTextLines.map((line, i) => (
+                    <p key={i} className="break-words">{line}</p>
                   ))}
                 </div>
               </div>
@@ -183,6 +258,27 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
     </div>
   );
 };
+
+const CORRECTION_FIELD_LABELS: Record<string, string> = {
+  materials: 'composition',
+  size_eu: 'size',
+  brand: 'brand',
+  gender: 'gender',
+  vicuna_hidden: 'vicuña',
+  milano_vice: 'boutique label',
+};
+
+function formatCorrectionValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (typeof value === 'object') {
+    const parts = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== 0 && v !== null && v !== undefined)
+      .map(([k, v]) => (typeof v === 'number' && v < 0 ? k : `${k} ${v}%`));
+    return parts.length > 0 ? parts.join(', ') : '—';
+  }
+  return String(value);
+}
 
 const Spec = ({ label, value }: { label: string; value: string }) => (
   <div className="rounded-xl bg-luxury-50 p-3">

@@ -14,6 +14,7 @@ import { SearchFilters as SearchFiltersPanel } from '../components/search/Search
 import { ProductGrid } from '../components/product/ProductCard';
 import { ProductDetailModal } from '../components/product/ProductDetailModal';
 import { DEFAULT_FILTERS, useSearch } from '../hooks/useSearch';
+import { api } from '../utils/api';
 import type { MaterialType, Product, SearchFilters, SortBy } from '../types';
 
 const VIEW_MODES = ['grid', 'list'] as const;
@@ -87,7 +88,19 @@ export const Search = () => {
   } = useSearch(initialFilters);
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [brandFacets, setBrandFacets] = useState<Array<{ brand: string; count: number }>>();
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  // Brand choices with counts for the filter panel.
+  useEffect(() => {
+    let cancelled = false;
+    api.getFacets().then(res => {
+      if (!cancelled && res.data?.brands) {
+        setBrandFacets(Object.entries(res.data.brands).map(([brand, count]) => ({ brand, count })));
+      }
+    });
+    return () => { cancelled = true; };
+  }, []);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
   // Run the first search with the filters parsed from the URL.
@@ -269,6 +282,7 @@ export const Search = () => {
             onToggle={() => setFiltersOpen(open => !open)}
             hasActiveFilters={hasActiveFilters}
             resultsCount={total}
+            brandFacets={brandFacets}
           />
 
           {/* Results */}

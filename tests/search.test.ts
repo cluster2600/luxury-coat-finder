@@ -70,6 +70,30 @@ describe('buildSearchQuery', () => {
     expect(query).toContain('price_chf_cents <= ?');
     expect(params).toContain(150000);
   });
+
+  it('matches the text read from photos when searching words', () => {
+    const { query, params } = buildSearchQuery({ q: 'Milano Vice' });
+    expect(query).toContain('label_facts LIKE ?');
+    expect(params).toContain('%Milano Vice%');
+  });
+
+  it('filters on the mislabeled corrections flag', () => {
+    const { query } = buildSearchQuery({ styles: ['mislabeled'] });
+    expect(query).toContain("json_extract(lc.value, '$.field') IN ('materials', 'size_eu', 'brand', 'gender', 'vicuna_hidden')");
+    expect(buildSearchQuery({}).query).not.toContain('label_corrections');
+  });
+
+  it('filters per brand, case-insensitively, any of the selected brands', () => {
+    const one = buildSearchQuery({ preferredBrands: ['Kiton'] });
+    expect(one.query).toContain('LOWER(brand) IN (?)');
+    expect(one.params).toContain('kiton');
+
+    const several = buildSearchQuery({ preferredBrands: ['Kiton', 'Brioni'] });
+    expect(several.query).toContain('LOWER(brand) IN (?,?)');
+    expect(several.params).toEqual(expect.arrayContaining(['kiton', 'brioni']));
+
+    expect(buildSearchQuery({ preferredBrands: [] }).query).not.toContain('LOWER(brand)');
+  });
 });
 
 describe('calculateScores', () => {

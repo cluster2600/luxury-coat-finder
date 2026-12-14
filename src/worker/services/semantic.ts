@@ -1,6 +1,6 @@
 import type { Env } from '../types';
 import { runAi } from '../utils/ai';
-import { sizeIncludes } from '../utils/parse';
+import { normaliseBrand, sizeIncludes } from '../utils/parse';
 
 /**
  * Meaning-based search, "similar coats" and cross-platform duplicate
@@ -31,6 +31,8 @@ interface ListingForEmbedding {
   material_mohair_pct: number;
   material_wool_pct: number;
   material_silk_pct: number;
+  enriched_at?: string | null;
+  stored_photos?: string | null;
 }
 
 /** Vectorize ids are limited to 64 bytes. */
@@ -73,7 +75,8 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
   if (productIds.length === 0) return { indexed: 0, duplicates: 0 };
   const rows = await env.DB.prepare(`
     SELECT id, platform_id, title, brand, description, color_primary, size_eu, price_chf_cents,
-      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct
+      material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct,
+      enriched_at, stored_photos
     FROM products WHERE id IN (${productIds.map(() => '?').join(',')})
   `).bind(...productIds).all<ListingForEmbedding>();
   if (rows.results.length === 0) return { indexed: 0, duplicates: 0 };
@@ -102,19 +105,13 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
       const otherId = String(match.metadata?.productId ?? '');
       const otherPlatform = String(match.metadata?.platform ?? '');
       if (!otherId || otherId === row.id || otherPlatform === row.platform_id || match.score < DUPLICATE_MIN_SCORE) continue;
-      const other = await env.DB.prepare('SELECT id, brand, size_eu, price_chf_cents, is_active FROM products WHERE id = ?')
+      const other = await env.DB.prepare('SELECT id, title, brand, size_eu, price_chf_cents, is_active, enriched_at, stored_photos FROM products WHERE id = ?')
         .bind(otherId)
-        .first<{ id: string; brand: string | null; size_eu: string | null; price_chf_cents: number | null; is_active: number }>();
+        .first<{ id: string; title: string; brand: string | null; size_eu: string | null; price_chf_cents: number | null; is_active: number; enriched_at: string | null; stored_photos: string | null }>();
       if (!other?.is_active) continue;
-      if ((row.brand || '').toLowerCase() !== (other.brand || '').toLowerCase()) continue;
-      if (row.size_eu && other.size_eu && row.size_eu !== other.size_eu
-        && !sizeIncludes(other.size_eu, Number(row.size_eu)) && !sizeIncludes(row.size_eu, Number(other.size_eu))) continue;
-      if (row.price_chf_cents && other.price_chf_cents) {
-        const ratio = Math.max(row.price_chf_cents, other.price_chf_cents) / Math.min(row.price_chf_cents, other.price_chf_cents);
-        if (ratio > DUPLICATE_PRICE_RATIO) continue;
-      }
-      // Deterministic: the alphabetically first id stays visible, the other is hidden.
-      const [keep, drop] = [row.id, other.id].sort();
+      if (!isDuplicatePair(row, other, match.score)) continue;
+      const keep = pickDuplicateKeeper({ id: row.id, enriched_at: row.enriched_at ?? null, stored_photos: row.stored_photos ?? null }, other);
+      const drop = keep === row.id ? other.id : row.id;
       await env.DB.prepare('UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL').bind(keep, drop).run();
       duplicates += 1;
     }
@@ -139,12 +136,89 @@ export async function semanticMatches(env: Pick<Env, 'AI' | 'VECTORIZE'>, query:
 
 /** Nearest listings to one listing (for "similar coats"). */
 export async function similarTo(env: Pick<Env, 'VECTORIZE'>, productId: string, topK = 30): Promise<string[]> {
+  return (await similarToScored(env, productId, topK)).map(match => match.id);
+}
+
+/** Nearest listings to one listing, with similarity scores and platforms. */
+export async function similarToScored(
+  env: Pick<Env, 'VECTORIZE'>,
+  productId: string,
+  topK = 30,
+): Promise<Array<{ id: string; score: number; platform: string }>> {
   topK = Math.min(topK, 49);
   const id = await vectorId(productId);
   const [stored] = await env.VECTORIZE.getByIds([id]);
   if (!stored?.values) return [];
   const result = await env.VECTORIZE.query(Array.from(stored.values as ArrayLike<number>), { topK: topK + 1, returnMetadata: 'all' });
   return result.matches
-    .map(match => String(match.metadata?.productId ?? ''))
-    .filter(other => other && other !== productId);
+    .map(match => ({
+      id: String(match.metadata?.productId ?? ''),
+      score: Number(match.score ?? 0),
+      platform: String(match.metadata?.platform ?? ''),
+    }))
+    .filter(match => match.id && match.id !== productId);
+}
+
+export interface DuplicatePairRow {
+  brand: string | null;
+  title?: string | null;
+  size_eu: string | null;
+  price_chf_cents: number | null;
+}
+
+/** Word tokens of a title, accents stripped, for title-similarity checks. */
+export function titleTokens(text: string): Set<string> {
+  const plain = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  return new Set(plain.split(/[^\p{L}\p{N}]+/iu).filter(token => token.length >= 3));
+}
+
+/** Jaccard similarity of two titles' word sets (0 when either has no words). */
+export function titleSimilarity(a: string, b: string): number {
+  const tokensA = titleTokens(a);
+  const tokensB = titleTokens(b);
+  if (tokensA.size === 0 || tokensB.size === 0) return 0;
+  let shared = 0;
+  for (const token of tokensA) if (tokensB.has(token)) shared++;
+  return shared / (tokensA.size + tokensB.size - shared);
+}
+
+/**
+ * Are two listings the same coat listed twice? Near-identical embedding
+ * scores, compatible brand/size, and prices within DUPLICATE_PRICE_RATIO.
+ * Brands must match after normalisation, unless the titles are near-identical.
+ */
+export function isDuplicatePair(a: DuplicatePairRow, b: DuplicatePairRow, score?: number): boolean {
+  if (score !== undefined && score < DUPLICATE_MIN_SCORE) return false;
+  const brandA = (normaliseBrand(a.brand) ?? '').toLowerCase();
+  const brandB = (normaliseBrand(b.brand) ?? '').toLowerCase();
+  if (brandA !== brandB) {
+    if (!a.title || !b.title || titleSimilarity(a.title, b.title) < 0.9) return false;
+  }
+  if (a.size_eu && b.size_eu && a.size_eu !== b.size_eu
+    && !sizeIncludes(b.size_eu, Number(a.size_eu)) && !sizeIncludes(a.size_eu, Number(b.size_eu))) {
+    return false;
+  }
+  if (a.price_chf_cents && b.price_chf_cents) {
+    const ratio = Math.max(a.price_chf_cents, b.price_chf_cents) / Math.min(a.price_chf_cents, b.price_chf_cents);
+    if (ratio > DUPLICATE_PRICE_RATIO) return false;
+  }
+  return true;
+}
+
+export interface DuplicateKeeperRow {
+  id: string;
+  enriched_at?: string | null;
+  stored_photos?: string | null;
+}
+
+/**
+ * Which of two duplicate listings stays visible: the one we know more about
+ * (detail page read, photos stored), then the alphabetically first id —
+ * deterministic, matching the earlier alphabetical rule on ties.
+ */
+export function pickDuplicateKeeper(a: DuplicateKeeperRow, b: DuplicateKeeperRow): string {
+  const quality = (row: DuplicateKeeperRow) => (row.enriched_at ? 2 : 0) + (row.stored_photos ? 1 : 0);
+  const diff = quality(a) - quality(b);
+  if (diff !== 0) return diff > 0 ? a.id : b.id;
+  return [a.id, b.id].sort()[0];
 }

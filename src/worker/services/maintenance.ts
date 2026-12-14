@@ -1,9 +1,10 @@
 import type { Env } from '../types';
-import { classifyCoat, detectFur, isFabric, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifyCoat, detectFur, isFabric, isBookTitle, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
 import { styleFromText } from './style';
+import { isDuplicatePair, pickDuplicateKeeper, similarToScored, titleSimilarity, type DuplicateKeeperRow } from './semantic';
 
 /** Listings not seen in a search for this long are treated as gone. */
 const EXPIRE_AFTER_DAYS = 21;
@@ -14,6 +15,8 @@ export interface MaintenanceSummary {
   staleJobs: number;
   /** Listings recognised as cloth lengths (kept apart from coats). */
   fabrics: number;
+  /** Books/media about coats, by title, or photos showing a book. */
+  books: number;
   /** Listings whose text names a fur collar or fur lining. */
   furFromText: number;
   repriced: number;
@@ -25,6 +28,10 @@ export interface MaintenanceSummary {
   queuedVisual: number;
   queuedPhotos: number;
   queuedEmbeds: number;
+  /** Year-old rows still unclassified, classified with the current parsers. */
+  classifiedNulls: number;
+  /** Same coat listed twice, merged onto one visible listing. */
+  duplicatesMerged: number;
   queuedLength: number;
   queuedLabels: number;
   womenBrandFixed: number;
@@ -48,7 +55,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, furFromText: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, books: 0, classifiedNulls: 0, duplicatesMerged: 0, furFromText: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -207,6 +214,52 @@ export async function runMaintenance(
   }
   summary.fabrics = fabrics.length;
 
+  // 4e. Books *about* coats are not coats: "Männer in Kamelhaar-Mänteln"
+  // (a novel whose cover shows a camel-hair coat) matched the camel-hair
+  // search. By title (token-filtered, so "Bucherer"/"Romania" survive) and
+  // by photo verdicts recorded before the book-photo rule existed.
+  const bookCandidates = await env.DB.prepare(`
+    SELECT id, title FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0 AND (
+      LOWER(title) LIKE '%buch%' OR LOWER(title) LIKE '%book%' OR LOWER(title) LIKE '%roman%'
+      OR LOWER(title) LIKE '%hardcover%' OR LOWER(title) LIKE '%bestseller%' OR LOWER(title) LIKE '%isbn%')
+  `).all<{ id: string; title: string }>();
+  const bookTitles = bookCandidates.results.filter(row => isBookTitle(row.title));
+  if (bookTitles.length) {
+    await env.DB.batch(bookTitles.map(row => env.DB.prepare('UPDATE products SET is_coat = 0 WHERE id = ?').bind(row.id)));
+  }
+  const bookPhotos = await env.DB.prepare(`
+    SELECT id FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND json_valid(visual_facts) AND (
+      LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%book%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%buch%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%magazine%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%poster%'
+      OR LOWER(COALESCE(json_extract(visual_facts, '$.garment_type'), '')) LIKE '%dvd%')
+  `).all<{ id: string }>();
+  if (bookPhotos.results.length) {
+    await env.DB.batch(bookPhotos.results.map(row =>
+      env.DB.prepare(`UPDATE products SET is_coat = 0, cut = 'short' WHERE id = ?`).bind(row.id)));
+  }
+  summary.books = bookTitles.length + bookPhotos.results.length;
+
+  // 4f. Rows saved before the current parsers existed may still have
+  // is_coat = NULL and are shown/ranked blind. Classify them with today's
+  // classifyCoat (books included) — only where nothing has classified them.
+  const unclassified = await env.DB.prepare(`
+    SELECT id, title FROM products
+    WHERE is_coat IS NULL AND is_active = 1 AND is_sold = 0 AND is_fabric = 0 AND title IS NOT NULL
+    LIMIT ?
+  `).bind(reclassifyLimit).all<{ id: string; title: string }>();
+  const classified = unclassified.results
+    .map(row => ({ id: row.id, coat: classifyCoat(row.title) }))
+    .filter((row): row is { id: string; coat: boolean } => row.coat !== null);
+  for (let i = 0; i < classified.length; i += 100) {
+    await env.DB.batch(classified.slice(i, i + 100).map(row =>
+      env.DB.prepare('UPDATE products SET is_coat = ? WHERE id = ? AND is_coat IS NULL').bind(row.coat ? 1 : 0, row.id)));
+  }
+  summary.classifiedNulls = classified.length;
+
   // 4d. Fur on the collar or inside, from the listing text (photos fill the rest).
   const furRows = await env.DB.prepare(`
     SELECT id, title, description FROM products
@@ -252,16 +305,21 @@ export async function runMaintenance(
   }
   summary.queuedStyle = styleChecks.results.length;
 
-  // 5c'''. Read the labels in the photos of enriched candidates (composition,
-  // size, brand) and correct the seller's text. Up to 3 vision calls each.
+  // 5c'''. Read the text in the photos of EVERY live listing (labels first,
+  // then any other legible text) and correct the seller's text. Up to 3
+  // vision calls each. No candidate filters: enrichment state, coat verdict,
+  // gender, cut and colour no longer gate the check — a listing the parsers
+  // filed as women's, short, black or not-a-coat can still carry a hidden
+  // vicuña or a Milano Vice boutique label, and the label photo is the only
+  // place it shows. Listings checked before their photos were stored are
+  // queued once more: the check now reads our stored copies, which the
+  // platform CDN fetch it used before may have refused (Vestiaire 403).
   const labelChecks = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE label_checked_at IS NULL AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
-      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-      -- Black coats are included for Armani: the Milano Vice hunt found a
-      -- dark coat whose boutique label only shows in a photo.
-      AND (is_black = 0 OR LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%')
-      AND json_valid(image_urls) AND json_array_length(image_urls) >= 2
+    WHERE (label_checked_at IS NULL
+        OR (photos_stored_at IS NOT NULL AND label_checked_at IS NOT NULL AND label_checked_at < photos_stored_at))
+      AND is_active = 1 AND is_sold = 0
+      AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)
     -- First Armani listings (Milano Vice label hunt), then the likeliest
     -- hidden vicuña: no fine fibre stated, in vicuña's natural browns or
     -- with no real brand (vintage, tailor-made). Then the listings already
@@ -276,6 +334,9 @@ export async function runMaintenance(
         WHEN ${TARGET_FIBRE_ANY} THEN 2
         ELSE 3
       END,
+      -- Stored copies first within a bucket: they are readable even where
+      -- the platform CDN refuses a direct fetch (Vestiaire 403).
+      stored_photos IS NOT NULL DESC,
       last_seen_at DESC
     LIMIT ?
   `).bind(labelLimit).all<{ id: string }>();
@@ -287,12 +348,15 @@ export async function runMaintenance(
   }
   summary.queuedLabels = labelChecks.results.length;
 
-  // 5d. Store photos in R2 for current candidates that don't have them yet
+  // 5d. Store photos in R2 for every live listing that doesn't have them yet.
+  // Photo storage is no longer candidate-gated either: the label check above
+  // reads stored copies where the platform CDN refuses a direct fetch
+  // (Vestiaire 403), so a listing outside the candidate filters still needs
+  // its photos stored to be readable.
   const photos = await env.DB.prepare(`
     SELECT id FROM products
     WHERE stored_photos IS NULL AND is_active = 1 AND is_sold = 0
-      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-      AND is_black = 0 AND (image_urls IS NOT NULL OR thumbnail_url IS NOT NULL)
+      AND (image_urls IS NOT NULL OR thumbnail_url IS NOT NULL)
     LIMIT ?
   `).bind(photoLimit).all<{ id: string }>();
   for (let i = 0; i < photos.results.length; i += 100) {
@@ -320,6 +384,89 @@ export async function runMaintenance(
     })));
   }
   summary.queuedEmbeds = ids.length;
+
+  // 5f. Merge the same coat listed twice onto one visible listing. Embed-time
+  // detection only compares listings as they are (re)embedded, so pairs where
+  // both sides were embedded long ago are never compared — sweep the recent
+  // embedded listings against their vector neighbours, then a deterministic
+  // title pass for listings without usable vectors.
+  interface DupRow extends DuplicateKeeperRow {
+    title: string;
+    brand: string | null;
+    size_eu: string | null;
+    price_chf_cents: number | null;
+    platform_id?: string;
+  }
+  const dropped = new Set<string>();
+  const markDuplicate = async (keeperId: string, dropId: string): Promise<boolean> => {
+    const res = await env.DB.prepare('UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL AND is_active = 1')
+      .bind(keeperId, dropId).run();
+    return (res.meta.changes ?? 0) > 0;
+  };
+  const dupCandidates = await env.DB.prepare(`
+    SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND embedded_at IS NOT NULL
+      AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
+    ORDER BY last_seen_at DESC LIMIT 150
+  `).all<DupRow>();
+  for (const row of dupCandidates.results) {
+    if (dropped.has(row.id)) continue;
+    const matches = await similarToScored(env, row.id, 5).catch(() => []);
+    for (const match of matches) {
+      if (dropped.has(row.id) || dropped.has(match.id)) break;
+      // Cross-platform only, as in indexListings: a same-platform neighbour
+      // may be a different coat, not a re-listing of this one.
+      const matchPlatform = match.platform || match.id.split(':')[0];
+      if (matchPlatform === row.id.split(':')[0]) continue;
+      const other = await env.DB.prepare(`
+        SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
+        FROM products WHERE id = ?
+      `).bind(match.id).first<DupRow & { is_active: number; duplicate_of: string | null; is_fabric: number }>();
+      if (!other?.is_active || other.duplicate_of || other.is_fabric) continue;
+      if (!isDuplicatePair(row, other, match.score)) continue;
+      const keeper = pickDuplicateKeeper(row, other);
+      const drop = keeper === row.id ? other.id : row.id;
+      if (await markDuplicate(keeper, drop)) {
+        dropped.add(drop);
+        summary.duplicatesMerged++;
+      }
+    }
+  }
+  // Title-only merges hide a listing from search, so require real evidence:
+  // both sizes and both prices known (unknowns are not compatibility), on
+  // top of the 0.9 title threshold below.
+  const titled = await env.DB.prepare(`
+    SELECT id, platform_id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
+    WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
+      AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
+      AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
+    ORDER BY last_seen_at DESC LIMIT 800
+  `).all<DupRow>();
+  const buckets = new Map<string, DupRow[]>();
+  for (const row of titled.results) {
+    if (dropped.has(row.id)) continue;
+    const key = `${(normaliseBrand(row.brand) ?? '').toLowerCase()}|${row.size_eu ?? ''}`;
+    buckets.set(key, [...(buckets.get(key) ?? []), row]);
+  }
+  for (const bucket of buckets.values()) {
+    for (let i = 0; i < bucket.length; i++) {
+      for (let j = i + 1; j < bucket.length; j++) {
+        const [a, b] = [bucket[i], bucket[j]];
+        if (dropped.has(a.id) || dropped.has(b.id)) continue;
+        // Cross-platform only, as in both vector passes: identical generic
+        // titles on the same platform can still be two different coats.
+        if (a.platform_id && a.platform_id === b.platform_id) continue;
+        if (titleSimilarity(a.title, b.title) < 0.9) continue;
+        if (!isDuplicatePair(a, b)) continue;
+        const keeper = pickDuplicateKeeper(a, b);
+        const drop = keeper === a.id ? b.id : a.id;
+        if (await markDuplicate(keeper, drop)) {
+          dropped.add(drop);
+          summary.duplicatesMerged++;
+        }
+      }
+    }
+  }
 
   console.log('Maintenance:', JSON.stringify(summary));
   return summary;

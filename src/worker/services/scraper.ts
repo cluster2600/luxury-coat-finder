@@ -22,7 +22,7 @@ import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
 import { evaluateAfterLabelCheck, evaluateProductAlerts } from './alerts';
-import { applyVisualCheck, cutFromVisual, visualCheck } from './visual-check';
+import { applyVisualCheck, cutFromVisual, isBookPhoto, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
 import { applyLabelCheck } from './labels';
 import { applyStyleCheck } from './style';
@@ -171,8 +171,12 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 
     // Cap work per job so a scheduled batch cannot hold a queue consumer open indefinitely.
     const pageCount = Math.max(1, Math.min(maxPages, 2));
-    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
-      const url = buildSearchUrl(platform, searchQuery, pageNumber);
+    const startPage = typeof message.searchParams?.startPage === 'number' && message.searchParams.startPage > 0
+      ? Math.floor(message.searchParams.startPage)
+      : 1;
+    const urlTemplate = typeof message.searchParams?.urlTemplate === 'string' ? message.searchParams.urlTemplate : undefined;
+    for (let pageNumber = startPage; pageNumber < startPage + pageCount; pageNumber++) {
+      const url = buildSearchUrl(platform, searchQuery, pageNumber, urlTemplate);
       try {
         // Search pages may wait longer for their slot than single page reads (Vinted: 60 s spacing).
         const cards = await withPlatformSlot(env, platformId, () => withEngines(platformId, engine => scrapeCards(env, url, selector.productCard, engine)), SEARCH_SLOT_WAIT_MS);
@@ -207,7 +211,7 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     // except vicuña cloth lengths, which are kept apart for a tailor.
     const coats = products.filter(product => classifyCoat(product.title) !== false
       || (isFabric(product.title) && Boolean(extractMaterials(product.title).vicuna)));
-    const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b/.test(platform.search_url_template) ? 'men' : null;
+    const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b|catalog\/2051\b/.test(`${platform.search_url_template} ${urlTemplate ?? ''}`) ? 'men' : null;
     const skipped = products.length - coats.length;
 
     for (const product of coats) {
@@ -409,8 +413,8 @@ async function extractListingsWithAi(
   };
 }
 
-function buildSearchUrl(platform: PlatformRow, query: string, page: number): string {
-  const url = new URL(platform.search_url_template.replace('{query}', encodeURIComponent(query)));
+function buildSearchUrl(platform: PlatformRow, query: string, page: number, template?: string): string {
+  const url = new URL((template ?? platform.search_url_template).replace('{query}', encodeURIComponent(query)));
   if (page > 1) url.searchParams.set(platform.id === 'ebay' ? '_pgn' : 'page', String(page));
   if (platform.id === 'ebay') url.searchParams.set('_ipg', '60');
   return url.toString();
@@ -528,6 +532,7 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
 const LISTING_IMAGE_HOSTS: Record<string, string> = {
   ricardo: 'img.ricardostatic.ch',
   tutti: 'c.tutti.ch',
+  ebay: 'i.ebayimg.com',
 };
 
 function listingImageTag(html: string, host: string): string | null {
@@ -1108,6 +1113,12 @@ export async function enrichProduct(
         updates.cut = 'short';
         track(env, 'visual_short', platformId, { productId, note: visual.garment_type ?? '' });
       }
+      if (isBookPhoto(visual)) {
+        // The photos show a book about coats, not a coat.
+        updates.is_coat = 0;
+        updates.cut = 'short';
+        track(env, 'visual_book', platformId, { productId, note: visual.garment_type ?? '' });
+      }
       if (!merged<string | null>('color_primary', product.color_primary) && visual.color) {
         const colour = detectColor(visual.color);
         updates.color_primary = colour.primary ?? visual.color;
@@ -1160,6 +1171,8 @@ function extractDetailImages(html: string, externalId: string, platformId: strin
       urls.add(url.replace(/\/t_\d+\//, '/t_1000/'));
     } else if (platformId === 'tutti' && /c\.tutti\.ch\/(?:images|big|thumbnail)\//.test(url)) {
       urls.add(url.replace('/thumbnail/', '/big/'));
+    } else if (platformId === 'ebay' && url.includes('i.ebayimg.com')) {
+      urls.add(url);
     } else if (platformId === 'sanpetuna' && url.includes('/cdn/shop/')) {
       const alt = decodeEntities(tag.match(/\balt=["']([^"']*)["']/i)?.[1] || '');
       if (heading && alt.toLowerCase().includes(heading.toLowerCase())) urls.add(url);
@@ -1171,6 +1184,10 @@ function extractDetailImages(html: string, externalId: string, platformId: strin
   }
   if (platformId === 'sanpetuna' && urls.size === 0) {
     return [...new Set(sanpetunaFallback)].slice(0, 12);
+  }
+  if (platformId === 'ebay' && urls.size === 0) {
+    const og = html.match(/property=["']og:image["']\s+content=["']([^"']+)["']/i)?.[1];
+    if (og) urls.add(decodeEntities(og));
   }
   return [...urls];
 }

@@ -4,6 +4,7 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { ConfirmationBadges } from '../components/product/ProductCard';
 import { ProductDetailModal } from '../components/product/ProductDetailModal';
+import { ProductImage } from '../components/product/ProductImage';
 import { SignedOutNotice } from '../components/layout/SignedOutNotice';
 import { useOwner } from '../hooks/useOwner';
 import { displayPrice, formatRelativeTime, getMaterialLabels, sourcePrice } from '../utils/format';
@@ -56,9 +57,7 @@ export const Saved = () => {
                 return (
                   <li key={product.id} className="flex gap-4 p-4">
                     <button type="button" onClick={() => setSelected(product)} className="h-24 w-20 flex-shrink-0 overflow-hidden rounded-lg bg-luxury-100">
-                      {product.thumbnailUrl && (
-                        <img src={product.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
-                      )}
+                      <ProductImage product={product} alt="" className="h-full w-full object-cover" />
                     </button>
                     <div className="min-w-0 flex-1">
                       <button type="button" onClick={() => setSelected(product)} className="block text-left">

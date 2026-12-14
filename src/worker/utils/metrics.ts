@@ -11,7 +11,7 @@ import type { Env } from '../types';
 export type MetricEvent =
   | 'search_page' | 'search_empty'
   | 'page_read' | 'page_skipped' | 'page_error' | 'blocked' | 'removed'
-  | 'visual_check' | 'visual_short'
+  | 'visual_check' | 'visual_short' | 'visual_book'
   | 'price_change' | 'alert';
 
 export function track(

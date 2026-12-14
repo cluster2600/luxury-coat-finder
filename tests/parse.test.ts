@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyCoat,
+  isBookTitle,
   cutFromLength,
   detectColor,
   detectCut,
@@ -121,8 +122,42 @@ describe('classifyCoat', () => {
     ['Herren Sakko Kaschmir', false],
     ['Herren Kaschmirmantel', true],
     ['Lodenmantel Herren', true],
+    // Books about coats are not coats, even when the title says "camel-hair coats".
+    ['Männer in Kamelhaar-Mänteln – Elke Heidenreich – Hardcover', false],
+    ['Männer in Kamelhaar-Mänteln (Buch) neu', false],
+    ['Carl F. Bucherer coat', true],
+    ['LEMAIRE Alpaca Wool Long Overcoat Romania', true],
+    ['Neuer Kamelhaar-Mantel', true],
   ])('%s → %s', (title, expected) => {
     expect(classifyCoat(title)).toBe(expected);
+  });
+});
+
+describe('isBookTitle', () => {
+  it.each([
+    'Männer in Kamelhaar-Mänteln – Hardcover',
+    'Das grosse Pfadfinderbuch',
+    'Tiptoi Buch - Erste Zahlen',
+    'Verschiedene Bücher (Romance, BookTok etc.)',
+    'Karl May komplette Ueberreuter-Taschenbuchsammlung (56)',
+    'No country for old men, 4 Oscar Bestseller',
+    'Pixibuch Hülle gestreift',
+    'Lehrbuch für Krankenpflegeberufe',
+    'Some novel about a coat',
+  ])('detects %s', title => {
+    expect(isBookTitle(title)).toBe(true);
+  });
+
+  it.each([
+    'Carl F. Bucherer Adamavi 39mm',
+    'LEMAIRE Alpaca Wool Long Overcoat Romania',
+    'Max Mara Kamelhaar-Mantel',
+    'Neuer Kamelhaar-Mantel',
+    'XT 90 Kabel mit Buchse',
+    'Anciennes scies de bucheron',
+    'Männer in Kamelhaar-Mänteln – Elke Heidenreich – Top',
+  ])('does not flag %s', title => {
+    expect(isBookTitle(title)).toBe(false);
   });
 });
 

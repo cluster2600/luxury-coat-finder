@@ -152,6 +152,10 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | '
   const facts = photos.length > 0 || preloaded.length > 0 ? await visualCheck(env, photos, row.title, row.id, preloaded) : null;
   const updates: Record<string, unknown> = { visual_checked_at: now, visual_facts: facts ? JSON.stringify(facts) : null };
   if (cutFromVisual(facts) === 'short') updates.cut = 'short';
+  if (isBookPhoto(facts)) {
+    updates.is_coat = 0;
+    updates.cut = 'short';
+  }
   if (!row.color_primary && facts?.color) {
     const colour = detectColor(facts.color);
     updates.color_primary = colour.primary ?? facts.color;
@@ -173,6 +177,19 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | '
  * 82 cm jackets included. So photos may only ever mark a listing short,
  * never long.
  */
+const BOOK_GARMENT = /book|buch|magazine|zeitschrift|poster|dvd|blu-?ray|vinyl|schallplatte|comic|kalender|calendar/i;
+
+/**
+ * The photos show a book/media object, not a garment at all — typically a
+ * book *about* coats ("Männer in Kamelhaar-Mänteln": the cover shows a man
+ * in a camel-hair coat, so the model may even judge the length). The length
+ * confidence is meaningless here (the model returns 0 when there is no
+ * garment length to judge), so this verdict does not depend on it.
+ */
+export function isBookPhoto(facts: VisualFacts | null): boolean {
+  return Boolean(facts?.garment_type && BOOK_GARMENT.test(facts.garment_type));
+}
+
 export function cutFromVisual(facts: VisualFacts | null, minConfidence = 0.7): 'short' | null {
   if (!facts || facts.confidence < minConfidence) return null;
   if (facts.length_class === 'hip' || facts.length_class === 'thigh') return 'short';

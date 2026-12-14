@@ -20,7 +20,11 @@ const SCRAPED: Record<string, string> = {
 interface PlatformHealth {
   id: string;
   governor: { blockedUntil: string | null; lastBlockAt: string | null; today: { ok: number; blocked: number; error: number } } | null;
-  coverage: { listings: number; page_read: number; size_known: number; length_known: number; candidates: number } | null;
+  coverage: {
+    listings: number; page_read: number; size_known: number; length_known: number; candidates: number;
+    photos_stored?: number; label_checked?: number; awaiting_label?: number;
+    corrections?: number; duplicates_hidden?: number; not_coats?: number;
+  } | null;
   lastSearch: { status: string; completed_at: string; products_found: number } | null;
 }
 
@@ -46,6 +50,11 @@ const HealthBlock = ({ health }: { health?: PlatformHealth }) => {
       {cov && cov.listings > 0 && (
         <p>
           Listing pages read: {Math.round((cov.page_read / cov.listings) * 100)}% · size known {Math.round((cov.size_known / cov.listings) * 100)}% · length known {Math.round((cov.length_known / cov.listings) * 100)}%
+        </p>
+      )}
+      {cov && cov.listings > 0 && cov.photos_stored != null && (
+        <p>
+          Photos stored: {Math.round((cov.photos_stored / cov.listings) * 100)}% · photo text read: {Math.round(((cov.label_checked ?? 0) / cov.listings) * 100)}% ({cov.corrections ?? 0} corrections) · {cov.duplicates_hidden ?? 0} duplicates hidden · {cov.not_coats ?? 0} non-coats filtered
         </p>
       )}
       {health.lastSearch?.completed_at && (

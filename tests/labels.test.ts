@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { compositionFromLabel, hasMilanoViceLabel, parseLabelAnswer, sizeFromLabel } from '../src/worker/services/labels';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyLabelCheck, compositionFromLabel, hasMilanoViceLabel, parseLabelAnswer, sizeFromLabel } from '../src/worker/services/labels';
 
 describe('compositionFromLabel', () => {
   it('reads a complete outer-fabric label', () => {
@@ -54,6 +54,85 @@ describe('Milano Vice label', () => {
     expect(hasMilanoViceLabel('Giorgio Armani A Milano Borgonuovo 21')).toBe(false);
     expect(hasMilanoViceLabel('Vice', null)).toBe(false);
     expect(hasMilanoViceLabel()).toBe(false);
+  });
+});
+
+describe('applyLabelCheck', () => {
+  const row = {
+    id: 'grailed:1',
+    title: 'Long coat',
+    brand: null,
+    gender: null,
+    size_eu: null,
+    image_urls: JSON.stringify(['https://cdn.example/coat.jpg']),
+    thumbnail_url: null,
+    stored_photos: null,
+  };
+
+  function fakeLabelEnv() {
+    const runs: string[] = [];
+    const env = {
+      DB: {
+        prepare: (sql: string) => ({
+          bind: () => ({
+            first: async () => row,
+            run: async () => {
+              runs.push(sql);
+              return { meta: { changes: 1 } };
+            },
+          }),
+        }),
+      },
+      PHOTOS: { get: vi.fn(async () => null) },
+      IMAGES: {
+        input: () => ({
+          transform: () => ({
+            output: () => ({
+              response: () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg' } }),
+            }),
+          }),
+        }),
+      },
+      AI: {
+        run: vi.fn(async () => ({
+          response: {
+            labels: [{ photo: 1, kind: 'size', text: 'IT 52' }],
+            composition_text: null,
+            size_text: 'IT 52',
+            brand_text: 'Kiton',
+          },
+        })),
+      },
+      METRICS: {},
+    } as any;
+    return { env, runs };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('does not mark the listing checked when no photo could be loaded', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('cdn refused'); }));
+    const { env, runs } = fakeLabelEnv();
+    const corrections = await applyLabelCheck(env, 'grailed:1');
+    expect(corrections).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it('reads the only photo of a single-photo listing and marks it checked', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]).buffer, {
+      headers: { 'Content-Type': 'image/jpeg' },
+    })));
+    const { env, runs } = fakeLabelEnv();
+    const corrections = await applyLabelCheck(env, 'grailed:1');
+    expect(env.AI.run).toHaveBeenCalledTimes(1);
+    expect(corrections).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'size_eu', to: '52' }),
+    ]));
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toContain('label_checked_at');
   });
 });
 
