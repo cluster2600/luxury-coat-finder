@@ -64,6 +64,32 @@ export const ARMANI_QUERIES = [
   'giorgio armani coat',
   'moessmer mohair coat',
   'milano vice armani coat',
+  // Sub-lines × fibres × cuts that produced the 2026-12-14 hunt's finds
+  // (docs/armani-hunt-2026-12-14.md): sellers name the line and cut, proxies
+  // like "emporio armani coat" surface stock the house-name queries miss.
+  'emporio armani coat',
+  'emporio armani overcoat',
+  'emporio armani long coat',
+  'emporio armani trench coat',
+  'armani collezioni coat',
+  'armani collezioni overcoat',
+  'armani cashmere coat',
+  'armani cashmere overcoat',
+  'armani camel coat',
+  'armani alpaca coat',
+  'armani wool coat',
+  'armani overcoat',
+  'armani long coat',
+  'armani trench coat',
+  'armani chesterfield coat',
+  'giorgio armani long coat',
+  'giorgio armani overcoat',
+  'giorgio armani trench coat',
+  'giorgio armani cashmere coat',
+  'giorgio armani vintage 90s coat',
+  'borgonuovo 21 coat',
+  'borgonuovo armani',
+  'mani coat',
 ];
 
 /**
@@ -87,13 +113,28 @@ export const SCHEDULED_QUERIES = [
 
 // Vinted sellers write in their own language; vicuña is searched in each,
 // and so are the plain wool coats a hidden vicuña would be sold as.
-PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme', 'cappotto mohair uomo', 'manteau mohair homme', 'cappotto armani vintage uomo'];
+PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja mantel', 'cappotto vigogna', 'manteau laine vintage homme', 'wollmantel vintage herren', 'cappotto lana vintage uomo', 'manteau sur mesure homme', 'cappotto mohair uomo', 'manteau mohair homme', 'cappotto armani vintage uomo',
+  // Armani in each seller language (2026-12-14 hunt: 49 primaries, 334-listing
+  // pool). 'giaccone' is Italian sellers' word for a long coat; NL/PL produced
+  // primaries the EN/FR queries missed entirely.
+  'manteau armani homme', 'manteau long armani', 'armani collezioni manteau',
+  'armani mantel herren', 'armani wintermantel', 'armani collezioni mantel', 'armani mantel kaschmir',
+  'cappotto lungo armani uomo', 'giaccone armani uomo',
+  'abrigo armani hombre', 'armani collezioni abrigo',
+  'armani jas heren', 'armani kasjmier jas heren',
+  'armani overcoat men', 'emporio armani overcoat men'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 // Vicuña cloth for a tailor (kept apart from coats).
 PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire', 'mohair mantel herren');
 PLATFORM_QUERIES.tutti.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'mohair mantel herren');
 PLATFORM_QUERIES.ricardo.push('vikunja stoff', 'tissu vigogne', 'vicuna stoff');
 PLATFORM_QUERIES.tutti.push('vikunja stoff', 'tissu vigogne', 'wollmantel herren vintage', 'manteau laine homme');
+// Armani by name on the Swiss marketplaces (2026-12-14 hunt: ricardo has 76
+// live "Armani Mantel" results but held 1 Armani row, because no Armani
+// query ever ran there). "Herren" matters: it surfaces older in-size stock
+// buried under page 1 of the plain brand query.
+PLATFORM_QUERIES.ricardo.push('armani mantel', 'giorgio armani mantel', 'armani collezioni mantel', 'armani wollmantel', 'armani kaschmir mantel', 'armani herren mantel', 'armani trenchcoat herren', 'armani wintermantel', 'manteau armani', 'manteau armani cachemire', 'manteau long armani');
+PLATFORM_QUERIES.tutti.push('armani mantel', 'giorgio armani mantel', 'armani jeans mantel', 'armani kaschmir mantel', 'armani herren mantel', 'manteau armani', 'manteau armani homme');
 
 export interface SearchStepResult {
   platform: string;
