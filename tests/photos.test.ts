@@ -51,9 +51,15 @@ const ctx = { waitUntil: () => {} } as any;
 const req = () => new Request('https://example.com/img/grailed%3A1/0?w=480');
 
 describe('servePhoto', () => {
+  const stubTransform = (fail = false) => vi.stubGlobal('fetch', vi.fn(async () => {
+    if (fail) throw new Error('transform boom');
+    return new Response(new Uint8Array([9, 9, 9]), { headers: { 'Content-Type': 'image/webp' } });
+  }));
+
   it('serves the stored original when resizing fails (never a 500)', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
-    const res = await servePhoto(req(), fakeEnv({ transformFails: true }), ctx);
+    stubTransform(true);
+    const res = await servePhoto(req(), fakeEnv(), ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/jpeg');
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(ORIGINAL);
@@ -61,6 +67,7 @@ describe('servePhoto', () => {
 
   it('serves the resized photo on the happy path', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    stubTransform();
     const res = await servePhoto(req(), fakeEnv(), ctx);
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
@@ -79,6 +86,7 @@ describe('servePhoto', () => {
         put: async () => {},
       },
     };
+    stubTransform();
     const res = await servePhoto(req(), fakeEnv(), ctx);
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
@@ -86,15 +94,28 @@ describe('servePhoto', () => {
 
   it('still serves without an execution context', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    stubTransform();
     const res = await servePhoto(req(), fakeEnv(), undefined as any);
     expect(res.status).toBe(200);
   });
 
+  it('raw requests serve the stored original without transforming', async () => {
+    (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
+    const fetchMock = vi.fn(async () => { throw new Error('must not fetch'); });
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await servePhoto(new Request('https://example.com/img/grailed%3A1/0?raw=1'), fakeEnv(), ctx);
+    expect(res.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(ORIGINAL);
+  });
+
   it('fetches and stores the source photo when R2 has no copy', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(ORIGINAL.slice().buffer, {
-      headers: { 'Content-Type': 'image/jpeg' },
-    })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
+      String(url).includes('raw=1')
+        ? new Response(new Uint8Array([9, 9, 9]), { headers: { 'Content-Type': 'image/webp' } })
+        : new Response(ORIGINAL.slice().buffer, { headers: { 'Content-Type': 'image/jpeg' } })
+    )));
     const env = fakeEnv({ objectMissing: true, heal: true });
     const res = await servePhoto(req(), env, ctx);
     expect(res.status).toBe(200);
@@ -121,39 +142,6 @@ describe('sniffImageType', () => {
     expect(sniffImageType(new Uint8Array([]))).toBeNull();
   });
 
-  it('retries the resize with a fresh stream when the first attempt fails', async () => {
-    (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
-    let attempts = 0;
-    const env = {
-      PHOTOS: {
-        get: async () => ({
-          httpMetadata: { contentType: 'image/png' },
-          arrayBuffer: async () => ORIGINAL.slice().buffer,
-        }),
-      },
-      IMAGES: {
-        input: (stream: unknown) => {
-          // The binding takes a ReadableStream, not a Blob.
-          expect(typeof (stream as ReadableStream<Uint8Array>)?.getReader).toBe('function');
-          return {
-            transform: () => ({
-              output: () => {
-                attempts++;
-                if (attempts === 1) throw new Error('first attempt fails');
-                return {
-                  response: (init?: ResponseInit) => new Response(new Uint8Array([9, 9, 9]), { headers: init?.headers }),
-                };
-              },
-            }),
-          };
-        },
-      },
-    } as any;
-    const res = await servePhoto(req(), env, ctx);
-    expect(res.status).toBe(200);
-    expect(attempts).toBe(2);
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
-  });
 });
 
 describe('storedPhotoIndex', () => {

@@ -233,7 +233,7 @@ async function fetchAndStorePhoto(
 /** GET /img/:productId/:index?w= — a stored photo, resized to WebP and cached for a week. */
 export async function servePhoto(
   request: Request,
-  env: Pick<Env, 'PHOTOS' | 'IMAGES' | 'DB'>,
+  env: Pick<Env, 'PHOTOS' | 'DB'>,
   ctx?: ExecutionContext,
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -247,20 +247,24 @@ export async function servePhoto(
   }
   const index = Number(match[2]);
   const width = Math.min(Math.max(Number(url.searchParams.get('w')) || 480, 64), 1600);
+  // Internal raw fetch (see transform below): original bytes, no resizing.
+  const isRaw = url.searchParams.get('raw') === '1';
 
   // The cache is an optimisation only: any cache failure falls through to R2.
   let cache: Cache | undefined;
   let cacheKey: Request | undefined;
-  try {
-    cache = (caches as any)?.default as Cache | undefined;
-    cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
-    const cached = cache ? await cache.match(cacheKey) : null;
-    // A cached response has immutable headers; copy it so middleware (secureHeaders)
-    // can add its own. Returning it as-is made every repeat view of a photo a 500.
-    if (cached) return new Response(cached.body, cached);
-  } catch {
-    cache = undefined;
-    cacheKey = undefined;
+  if (!isRaw) {
+    try {
+      cache = (caches as any)?.default as Cache | undefined;
+      cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
+      const cached = cache ? await cache.match(cacheKey) : null;
+      // A cached response has immutable headers; copy it so middleware (secureHeaders)
+      // can add its own. Returning it as-is made every repeat view of a photo a 500.
+      if (cached) return new Response(cached.body, cached);
+    } catch {
+      cache = undefined;
+      cacheKey = undefined;
+    }
   }
 
   let bytes: ArrayBuffer | null = null;
@@ -282,47 +286,57 @@ export async function servePhoto(
   }
 
   // The stored content type can disagree with the actual bytes (older copies
-  // took the CDN header at face value), and the Images transform refuses a
-  // Blob whose declared type does not match. Try the sniffed type first.
+  // took the CDN header at face value); the sniffed type is the truth.
   const sniffed = sniffImageType(new Uint8Array(bytes));
-  const blobTypes = [...new Set([sniffed, type].filter((t): t is string => Boolean(t)))];
+  const originalType = sniffed ?? type;
+  if (isRaw) {
+    return new Response(bytes, {
+      headers: { 'Cache-Control': 'no-store', 'Content-Type': originalType },
+    });
+  }
+
   const headers = {
     'Cache-Control': 'public, max-age=604800, immutable',
-    'Content-Type': sniffed ?? type,
+    'Content-Type': originalType,
   };
-  let lastError: unknown = null;
-  for (const blobType of blobTypes) {
-    try {
-      // The binding's documented input is a ReadableStream; a Blob was
-      // accepted only intermittently (some photos fell back to originals).
-      const stream = new Blob([bytes], { type: blobType }).stream() as ReadableStream<Uint8Array>;
-      const result = await env.IMAGES.input(stream as any)
-        .transform({ width, fit: 'scale-down' })
-        .output({ format: 'image/webp', quality: 82 });
-      const transformed = result.response({ headers: { ...headers, 'Content-Type': 'image/webp' } }) as unknown as Response;
-      // Copy so downstream middleware (secureHeaders) can set headers: responses
-      // from the Images binding can carry immutable headers, and returning one
-      // as-is made /img answer 500 for every stored photo.
-      const response = new Response(transformed.body, transformed);
-      if (cache && cacheKey) {
-        const put = cache.put(cacheKey, response.clone()).catch(() => undefined);
-        if (ctx && typeof ctx.waitUntil === 'function') {
-          try {
-            ctx.waitUntil(put);
-          } catch {
-            await put;
-          }
-        } else {
+
+  // Resize via the fetch cf.image transform path: the IMAGES *binding*
+  // requires a paid Images subscription (every transform threw here, so
+  // photos were silently served at full size), while cf.image on a fetch
+  // subrequest works on the free tier (unique-transform allowance; beyond
+  // it we simply fall back to the original). The raw self-fetch above is
+  // the untransformed source; responses are copied because downstream
+  // middleware (secureHeaders) cannot mutate origin-immutable headers.
+  try {
+    const rawUrl = `${url.origin}/img/${encodeURIComponent(productId)}/${index}?raw=1`;
+    const transformed = await fetch(rawUrl, {
+      cf: { image: { width, fit: 'scale-down', format: 'webp', quality: 82 } },
+    } as RequestInit);
+    const transformedType = transformed.headers.get('content-type') || '';
+    if (!transformed.ok || !transformedType.startsWith('image/')) {
+      throw new Error(`cf.image fetch ${transformed.status} ${transformedType}`);
+    }
+    const response = new Response(transformed.body, {
+      status: transformed.status,
+      headers: { ...headers, 'Content-Type': transformedType },
+    });
+    if (cache && cacheKey) {
+      const put = cache.put(cacheKey, response.clone()).catch(() => undefined);
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        try {
+          ctx.waitUntil(put);
+        } catch {
           await put;
         }
+      } else {
+        await put;
       }
-      return response;
-    } catch (error) {
-      lastError = error;
     }
+    return response;
+  } catch (error) {
+    // Resizing is an optimisation, never a reason to break the photo: serve
+    // the stored original when the transform (or cache) fails.
+    console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, error);
+    return new Response(bytes, { headers });
   }
-  // Resizing is an optimisation, never a reason to break the photo: serve
-  // the stored original when the transform (or cache) fails.
-  console.warn(`Photo resize failed for ${productId}/${index}; serving original:`, lastError);
-  return new Response(bytes, { headers });
 }
