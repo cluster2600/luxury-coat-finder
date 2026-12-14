@@ -224,8 +224,8 @@ export function buildSearchUrl(filters: SearchFilters): string {
   if (filters.q) params.set('q', filters.q);
   if (filters.materials.length > 0) params.set('materials', filters.materials.join(','));
   if (filters.excludedColors.length > 0) params.set('excludedColors', filters.excludedColors.join(','));
-  if (filters.targetSizeEu) params.set('sizeEu', filters.targetSizeEu);
-  if (filters.minLengthCm) params.set('minLength', String(filters.minLengthCm));
+  params.set('sizeEu', filters.targetSizeEu || 'any');
+  if (filters.minLengthCm || filters.minLengthCm === 0) params.set('minLength', String(filters.minLengthCm));
   if (filters.maxPriceCents) params.set('maxPrice', String(filters.maxPriceCents / 100));
   if (filters.preferredBrands.length > 0) params.set('brands', filters.preferredBrands.join(','));
   if (filters.preferredConditions.length > 0) params.set('conditions', filters.preferredConditions.join(','));

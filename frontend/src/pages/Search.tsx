@@ -30,6 +30,10 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
   const materials = csv(searchParams.get('materials')).filter((m): m is MaterialType =>
     MATERIAL_VALUES.includes(m as MaterialType)
   );
+  // sizeEu=any / minLength=0 clear the default size/length constraints.
+  const sizeParam = searchParams.get('sizeEu');
+  const lengthParam = searchParams.get('minLength');
+  const lengthValue = lengthParam === null ? NaN : Number(lengthParam);
 
   return {
     ...DEFAULT_FILTERS,
@@ -38,8 +42,8 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
     excludedColors: csv(searchParams.get('excludedColors')).length > 0
       ? csv(searchParams.get('excludedColors'))
       : DEFAULT_FILTERS.excludedColors,
-    targetSizeEu: searchParams.get('sizeEu') || DEFAULT_FILTERS.targetSizeEu,
-    minLengthCm: Number(searchParams.get('minLength')) || DEFAULT_FILTERS.minLengthCm,
+    targetSizeEu: sizeParam === 'any' ? '' : (sizeParam || DEFAULT_FILTERS.targetSizeEu),
+    minLengthCm: Number.isFinite(lengthValue) ? lengthValue : DEFAULT_FILTERS.minLengthCm,
     maxPriceCents: searchParams.get('maxPrice')
       ? Math.round(Number(searchParams.get('maxPrice')) * 100)
       : null,

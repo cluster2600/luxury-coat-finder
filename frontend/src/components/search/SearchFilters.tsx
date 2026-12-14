@@ -298,6 +298,19 @@ export const SearchFilters = ({
             <div>
               <p className="mb-2 text-sm font-medium text-luxury-700">EU size</p>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onFiltersChange({ targetSizeEu: '', page: 1 })}
+                  className={cn(
+                    'h-9 rounded-lg border px-3 text-sm font-medium transition-colors',
+                    !filters.targetSizeEu
+                      ? 'border-luxury-800 bg-luxury-900 text-white'
+                      : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                  )}
+                  aria-pressed={!filters.targetSizeEu}
+                >
+                  Any size
+                </button>
                 {SIZES.map(size => (
                   <button
                     key={size}
@@ -319,6 +332,19 @@ export const SearchFilters = ({
             <div>
               <p className="mb-2 text-sm font-medium text-luxury-700">Minimum length</p>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onFiltersChange({ minLengthCm: 0, page: 1 })}
+                  className={cn(
+                    'h-9 rounded-lg border px-3 text-sm font-medium transition-colors',
+                    !filters.minLengthCm
+                      ? 'border-luxury-800 bg-luxury-900 text-white'
+                      : 'border-luxury-200 text-luxury-600 hover:border-luxury-400'
+                  )}
+                  aria-pressed={!filters.minLengthCm}
+                >
+                  Any length
+                </button>
                 {LENGTHS.map(length => (
                   <button
                     key={length}
