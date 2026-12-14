@@ -61,7 +61,8 @@ export async function labelPhoto(env: Pick<Env, 'IMAGES'>, url: string): Promise
   if (!fetched) return null;
   const bytes = new Uint8Array(fetched.bytes);
   try {
-    const result = await env.IMAGES.input(new Blob([bytes], { type: fetched.type }) as any)
+    const stream = new Blob([bytes], { type: fetched.type }).stream() as ReadableStream<Uint8Array>;
+    const result = await env.IMAGES.input(stream as any)
       .transform({ width: 1024, height: 1024, fit: 'scale-down' })
       .output({ format: 'image/jpeg', quality: 80 });
     return `data:image/jpeg;base64,${toBase64(new Uint8Array(await result.response().arrayBuffer()))}`;

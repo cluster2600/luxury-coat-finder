@@ -15,8 +15,9 @@ export const photoPath = (productId: string, index: number, width: number) =>
   // v= busts browser caches that kept broken responses for a week; bump it
   // if broken photos ever get cached again (v3: /img returned 500s;
   // v5: grailed photos served as unresized JPEGs because the stored
-  // content type disagreed with the actual bytes).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=5`;
+  // content type disagreed with the actual bytes;
+  // v6: Images input must be a ReadableStream, not a Blob).
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=6`;
 
 /**
  * The source-photo index encoded at the end of a stored key
@@ -161,7 +162,8 @@ export async function storedPhotoDataUri(env: Pick<Env, 'PHOTOS' | 'IMAGES'>, ke
     return null;
   }
   try {
-    const result = await env.IMAGES.input(new Blob([original], { type }) as any)
+    const stream = new Blob([original], { type }).stream() as ReadableStream<Uint8Array>;
+    const result = await env.IMAGES.input(stream as any)
       .transform({ width, height: width, fit: 'scale-down' })
       .output({ format: 'image/jpeg', quality: 80 });
     return toDataUri(new Uint8Array(await result.response().arrayBuffer()), 'image/jpeg');
@@ -291,7 +293,10 @@ export async function servePhoto(
   let lastError: unknown = null;
   for (const blobType of blobTypes) {
     try {
-      const result = await env.IMAGES.input(new Blob([bytes], { type: blobType }) as any)
+      // The binding's documented input is a ReadableStream; a Blob was
+      // accepted only intermittently (some photos fell back to originals).
+      const stream = new Blob([bytes], { type: blobType }).stream() as ReadableStream<Uint8Array>;
+      const result = await env.IMAGES.input(stream as any)
         .transform({ width, fit: 'scale-down' })
         .output({ format: 'image/webp', quality: 82 });
       const transformed = result.response({ headers: { ...headers, 'Content-Type': 'image/webp' } }) as unknown as Response;

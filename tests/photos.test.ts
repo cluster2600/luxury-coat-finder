@@ -121,9 +121,9 @@ describe('sniffImageType', () => {
     expect(sniffImageType(new Uint8Array([]))).toBeNull();
   });
 
-  it('resizes via the sniffed type when the stored content type disagrees', async () => {
+  it('retries the resize with a fresh stream when the first attempt fails', async () => {
     (globalThis as any).caches = { default: { match: async () => null, put: async () => {} } };
-    const seenTypes: string[] = [];
+    let attempts = 0;
     const env = {
       PHOTOS: {
         get: async () => ({
@@ -132,22 +132,26 @@ describe('sniffImageType', () => {
         }),
       },
       IMAGES: {
-        input: (blob: Blob) => ({
-          transform: () => ({
-            output: () => {
-              seenTypes.push(blob.type);
-              if (blob.type !== 'image/jpeg') throw new Error('type mismatch');
-              return {
-                response: (init?: ResponseInit) => new Response(new Uint8Array([9, 9, 9]), { headers: init?.headers }),
-              };
-            },
-          }),
-        }),
+        input: (stream: unknown) => {
+          // The binding takes a ReadableStream, not a Blob.
+          expect(typeof (stream as ReadableStream<Uint8Array>)?.getReader).toBe('function');
+          return {
+            transform: () => ({
+              output: () => {
+                attempts++;
+                if (attempts === 1) throw new Error('first attempt fails');
+                return {
+                  response: (init?: ResponseInit) => new Response(new Uint8Array([9, 9, 9]), { headers: init?.headers }),
+                };
+              },
+            }),
+          };
+        },
       },
     } as any;
     const res = await servePhoto(req(), env, ctx);
     expect(res.status).toBe(200);
-    expect(seenTypes[0]).toBe('image/jpeg');
+    expect(attempts).toBe(2);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([9, 9, 9]));
   });
 });
@@ -168,8 +172,8 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1', 'https://img/2']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=5']);
-    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=5');
+    expect(out.imageUrls).toEqual(['/img/vestiaire%3A9/2?w=1200&v=6']);
+    expect(out.thumbnailUrl).toBe('/img/vestiaire%3A9/2?w=480&v=6');
     expect(out.sourceImageUrls[0]).toBe('https://img/0');
   });
 
@@ -180,10 +184,10 @@ describe('formatProductResponse image URLs', () => {
       image_urls: JSON.stringify(['https://img/0', 'https://img/1']),
       thumbnail_url: 'https://img/0',
     } as any);
-    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=5');
+    expect(out.thumbnailUrl).toBe('/img/grailed%3A1/0?w=480&v=6');
     expect(out.imageUrls).toEqual([
-      '/img/grailed%3A1/0?w=1200&v=5',
-      '/img/grailed%3A1/1?w=1200&v=5',
+      '/img/grailed%3A1/0?w=1200&v=6',
+      '/img/grailed%3A1/1?w=1200&v=6',
     ]);
   });
 
