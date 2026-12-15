@@ -141,6 +141,21 @@ size 38; *Red Corner*, 1997 ensemble) — not Gigolo evidence.
 homage size (cf. Claflin's "boxy… fitted like a glove" on the archival
 jacket). Market it as *Gigolo-cut homage*, never as Gere's tag size.
 
+**Did period catalogs even offer Long? (checked 2026-12-15)** Guggenheim
+2000 catalog full text (archive.org, 712k chars) contains **zero**
+garment-sizing content — no size runs, drops, "52L", "42L", Short/
+Regular/Long grading anywhere (its season list derives from press
+releases/reviews, and Archivio season/look pages likewise print no
+sizes). Italian/EU practice was numeric chest size + drop (6/7/8),
+length following size — no separate Long variant in EU catalogs
+sighted. Long existed **only in the US-market system**: Mani (US/
+Canada line) garments carry photographed US tags reading "42 Long"/
+"42L" on dealer-dated 1980s pieces (Poppy's Vintage: Mani tuxedo
+jacket Size 42 Long; Mani sport coat Sz 42 L, label + 31″ length).
+Practical consequence: in EU listings, hunt by **measured jacket
+length ≥79 cm at EU52**, never by a literal "52L" label; in US-stock
+listings, 42L/44L tags are genuine period sizing.
+
 ## 4. Live listings — Armani suits 52 Long (checked 2026-12-14)
 
 Primary = suit set, stated 42L/44L or EU/IT 52L/54L. 52-regular with
