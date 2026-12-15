@@ -51,6 +51,10 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
     preferredConditions: csv(searchParams.get('conditions')),
     shipsToCountry: searchParams.get('shipsTo') || null,
     platforms: csv(searchParams.get('platforms')),
+    garment: (['coat', 'suit', 'any'].includes(searchParams.get('garment') || '')
+      ? searchParams.get('garment')!
+      : DEFAULT_FILTERS.garment),
+    sizeLength: searchParams.get('sizeLength') || '',
     styles: csv(searchParams.get('styles')),
     strict: ['1', 'true'].includes(searchParams.get('strict') || ''),
     sortBy: (searchParams.get('sortBy') as SortBy) || DEFAULT_FILTERS.sortBy,
