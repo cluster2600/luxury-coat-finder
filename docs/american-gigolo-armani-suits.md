@@ -387,3 +387,35 @@ browser re-check (size unknown in snippets).
 - Live-listing provenance claims remain zero: no seller in either wave
   claims screen-worn Gigolo provenance; one 40R Grailed suit is
   marketed as merely "evok[ing] Richard Gere in American Gigolo."
+
+## 8. DB (double-breasted) wave — Italy / Germany / NL+Scandinavia
+
+User preference applied: double-breasted Armani suits, 52L, §6 era rule.
+
+**Result: zero DB suit *sets* at 52L era-matched in all three markets.**
+DB 52L evidence in DE/NL/Scandi is jacket-only, wrong-size (48/50/54),
+seller-dated 1990s+, or sold. Era vocabulary ("ohne Schlitz",
+"Rücken ohne Schlitz", "senza spacchi", local DB terms in NL/SV/DK/FI)
+returned near-zero hits — sellers do not use construction vocabulary;
+size+brand catalogs remain the productive route.
+
+Best DB candidates (all jacket-only, none sets):
+
+| Piece | Price | Size | Era evidence |
+|---|---|---|---|
+| Subito.it 669301334 — Le Collezioni DB jacket, Alessandria | €40 | tg 52 (structured XL conflict), jacket **79.5 cm** measured | Ventless skirt photo-visible, olive/brown, soft shoulder; fully-lined anti-cue noted; label "GIORGIO ARMANI / LE COLLEZIONI" photo-visible. Score 6/10 |
+| eBay.it 960152033853 — Mani DB jacket 42L | $91.87 | 42L title, Long dropdown, no cm measure | Ventless/Long seller-stated only. 4/10 |
+| eBay.it 206753812937 — Mani DB blazer 42L | $157.06 | 42L title, Long dropdown | Ventless/Long seller-stated only. 4/10 |
+| Finn.no 472286967 — Giorgio Armani DB cashmere jacket, Oslo | 4,900 kr | 52 structured, length unstated | Claimed: soft construction, low stance, "1980-tallet", 100% cashmere. Jacket only |
+| eBay.de 940139632854 — Le Collezioni DB anthracite | €199 | 52/42R Regular, length unstated | DB seller-claimed only; needs seller back-length ≥79 cm + label photo to flag |
+
+Notable rejects: Vinted.de "DB Silk Suit – Model Gere" 48 €850
+(marketing name, no provenance value); eBay.it Borgonuovo 21 42Long
+snippet-only out-of-stock; Cavalli e Nastri / A.n.g.e.l.o. / Humana /
+Episode — no live men's DB 52 stock (A.n.g.e.l.o. archive is
+appointment-only). Marktplaats.nl was out of scope for the NL agent —
+untouched.
+
+Live DB at compile time: 36 suits total (incl. non-Armani tailoring
+from scheduled suit queries: Kiton, Brioni, Zegna). Armani 52L rows:
+the §4 UK Collezioni piece (era-failed on re-score).
