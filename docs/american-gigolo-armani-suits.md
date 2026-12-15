@@ -463,3 +463,121 @@ zero live DB 52L suit sets era-matched in every completed slice**
   "early-1980s archive" piece resolved at last: seller-estimated
   **48REG, 78 cm** — wrong size. Live DE DB sets are NWT Emporio 50s
   (one Certilogo-excluded).
+
+## 10. Emirates + Japan DB recheck (2026-12-15)
+
+**UAE: clean zero across 8 channels** (1 blocked). The Luxury Closet
+UAE inventory is current-line only: Soho suit with EU50 blazer / EU52
+trousers split ($299, 74.9 cm, SB), XXXL/IT56 and 5XL/IT60 suits
+(SB explicit), all rejected. Libas Collective men's suits category
+(15 items) contains zero Armani suits; its one "1980s suit" listing is
+a corrupted women's dress record with an Italy seller. Dubizzle is
+Incapsula-blocked (the one unverifiable channel); eBay.ae has no
+marketplace listings; no UAE-located seller found on eBay.com,
+Vestiaire or Vinted; Ounass/Farfetch AE are new retail only;
+Garderobe/Reem's Closet/Fashion Rerun Dubai have no men's Armani
+tailoring. No DB jacket at 52L either — UAE pre-owned luxury here is
+current-line consignment and women-led vintage, with no 1980s Armani
+menswear stock at any size.
+
+**Japan DB-specific recheck (`ダブルブレスト`/`ダブルスーツ`):** Mercari JP
+carries many DB 52 sets in snippets (e.g. ¥25,000 SUPER150's DB set-up
+52 m62459447825; ¥42,000 90s black-label DB 52 m86470671743; ¥28,300 DB
+stripe 52 m43035974499; ¥25,000 seller-dated "80's" DB peak-lapel
+m45755028114, size unstated) — but none states an L suffix or jacket
+length, and the 90s/current pieces dominate. Rakuten DB set found is
+size 48 (modern code 9WGAV013). Waves 1–2 already established: JP
+52 suits are regular/unstated length throughout (Opal Emporio 52 at
+77.5 cm; Collezioni 52R explicit; Mercari JP 52 sets ¥14,000–65,000
+snippets). **No JP DB 52L verified.**
+
+## 11. "Harmony collection" — verdict, itemised looks with pictures, identification
+
+**There is no 1980s/90s Armani line or collection called "Harmony."**
+Archivio Armani's own line facets contain only Giorgio Armani (+1
+Custom object) in the current public release; period line taxonomy is
+mainline/Borgonuovo, Le Collezioni (1979), Mani (1979), Emporio (1981),
+Armani Jeans (1981), A/X (1991), Privé (2005). "Harmony" is the
+**SS2026 men's theme** ("With Signature Harmony", Jun 2025), and the
+likely intended referent is **Armani/Archivio Re-Edition** (2025–26):
+13 looks from 1979–1994 faithfully reproduced for sale. A listing
+calling a garment "80s/90s Armani Harmony collection" is backdating
+the 2026 theme or using the seller's own marketing word.
+
+Coverage honesty: Archivio catalogues 5,500+ looks / 30,200+ items,
+but the current public release exposes only **91 objects (51 looks)**,
+of which **33 are 1979–94 looks (13 RED2026 + 20 originals)**. This
+section itemises all 33 reachable looks — it is not "all 80s/90s items."
+Selection rotates ("limited time") and indexed pages can 404.
+Picture URLs below are the Archivio-served look images (2026 DROP
+photographs: RED2026 looks show the re-edition garment; originals show
+the archived garment photographed in 2026 — not period campaigns).
+
+### 11A. The 13 Re-Edition looks (1979–1994) — menswear detail
+
+| Look | Season | Garments (Archivio-verified) | Re-edition SKU examples | Picture |
+|---|---|---|---|---|
+| GA_M_SS_1979_RED2026 | SS1979 | DB lambskin jacket (raglan, elastic hem), poplin shirt, linen/viscose shantung trousers, silk tie | GM004209 jacket €5,900 · GM004221 trousers | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349953-cdb228cc&version=frontend |
+| GA_M_SS_1981_RED2026 | SS1981 | Wool/cashmere/silk jacquard sweater, black lambskin trousers | GM003901 €1,900 · GM004208 €4,900 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349993-a86f6dfc&version=frontend |
+| GA_M_SS_1983_RED2026 | SS1983 | Silk bomber (raglan, throat latch, elastic back), stripe shirt, crinkled cotton trousers | GM004213 €5,100 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349962-1b9f490d&version=frontend |
+| GA_M_SS_1987_RED2026 | SS1987 | Deconstructed DB cotton/viscose canvas jacket (gathered elastic back), poplin shirt, crinkled trousers | GM004212 €3,300 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349944-96bfb7c4&version=frontend |
+| GA_M_SS_1990_RED2026 | SS1990 | 3-piece herringbone linen-blend greige suit (DB shawl collar, half-lined), linen shirt | GM004217/18/15 €2,300/990/1,200 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349976-e3d4cb3a&version=frontend |
+| GA_M_FW_1990_RED2026 | FW1990 | 3-piece wool/cotton herringbone sand/coffee suit (DB peak, half-lined) | GM004214/16/15 €2,500/950/1,300 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349935-cfebc9b0&version=frontend |
+| GA_M_SS_1994_RED2026 | SS1994 | SB 3-button half-lined jacket, silk/linen/viscose herringbone mud | GM004219 €2,600 | https://archivio.giorgioarmani.tech/promemoria/api/get-image-thumbnail?id=349985-a2383b8d&version=frontend |
+
+Women's RED2026 looks (SS1979 pinstripe alpaca spencer; FW1979 smoke-grey
+DB; FW1981 cognac lamb-nappa DB; SS1983 mélange blouson; SS1990 suede
+SB; FW1990 herringbone DB; FW1990 paisley/velvet pieces) are itemised
+in the research return with the same picture-URL convention
+(`archivio.armani.com/en/data/<id>-<code>` + thumbnail API id).
+Archivio look pages: SS1979 men `data/92061`, SS1981 men `data/92063`,
+SS1983 men `data/92059`, SS1987 men `data/92064`, SS1990 men
+`data/92058`, FW1990 men `data/92060`, SS1994 men `data/92062`.
+
+### 11B. Other original 1979–94 looks currently public (20)
+
+Menswear: SS1990 Prince-of-Wales SB 3-button (6541), FW1990 chestnut
+mélange 3-button + cardigan (6530), SS1991 cotton-linen SB (6532),
+SS1991 sand linen DB shawl (6545), FW1991 DB peak striped wool (6538),
+FW1991 DB peak Panama + waistcoat (6543). Womenswear FW1983–FW1994
+(14 looks, data/6468, 3820, 6472, 128, 146, 168, 80056, 3906, 3926,
+3957, 6419, 33230, 36215, 36218) — full garment/fibre descriptions in
+the research return; each has an Archivio picture URL. Season pages
+for silhouette dating: SS1981 (`data/32408`), SS1983 (`32410`),
+SS1990 (`6551`), SS1991 (`6553`), FW1991 (`6552`), SS1994 (`6556`).
+
+### 11C. Identification — original vs re-edition vs mislabeled
+
+**2026 Re-Edition tells (any one kills an "original 80s/90s" claim):**
+GM/GW product code (`cod-GM004213-…`) on tag/URL; Certilogo QR/CLG
+(≥FW2018-19); "Armani/Archivio SSxxxx look" wording; live armani.com
+product page; retail colour/name drift copied from 2026 pages
+(SS1987 butter→"Grey", FW1979 smoke-grey→"Black").
+
+**Original tells:** §6 dating key applies unchanged (Borgonuovo ≥1983,
+Emporio eagle ≥1981/82, Le Collezioni 1979, GFT broad window,
+Vestimenta/Matelica-post-2000/Certilogo exclusions); Archivio code
+grammar `GA_[M/W]_[SS/FW]_[year]_[entry]` with numeric/mannequin
+entries — `_RED2026` suffix and data IDs 92054–92073 are 2026 records;
+fibre must match the Archivio look description (re-editions replicate
+fibres, so fibre alone cannot separate original from reissue — label,
+manufacturer tab and codes decide); construction fingerprints
+(SS1983 bomber raglan/throat latch/elastic back, SS1987 gathered
+elastic back belt, SS1990 DB shawl half-lined 3-piece).
+
+**Wrong-label patterns to flag on sight:** "Harmony collection" as a
+period line; Borgonuovo wording on claimed 1979–80 pieces; unified
+"Armani Collezioni" label on claimed 1980s pieces; letter-L/52-54
+structured sizes sold as 52L; seller decade claims contradicted by
+tag evidence (90s/Y2K, elastane, fully-lined structured shoulders);
+"Model Gere"/Gigolo marketing with no provenance; re-edition page
+copy-paste (retail colours, shared base codes GM004221/GM004225
+quoted without fabric suffix to pin a season).
+
+**Photo checklist per listing:** front + back full-length (vent
+evidence lives only in the back shot), interior lining, brand-label
+macro (transcribe verbatim), size + composition labels (fibre %),
+manufacturer tab (GFT etc.), Certilogo shot if present, pocket/button/
+hem macros, cm measurements (jacket back length, shoulder, sleeve;
+trouser waist/inseam), and title/structured/tag sizes recorded
+separately — never merged.
