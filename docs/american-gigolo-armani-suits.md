@@ -616,3 +616,50 @@ Fools Tokyo is Armani-specialist IRL-only with no published sizes;
 Dubai IG shops women/streetwear-led). Access: IG/FB native search
 needs user logins (dedicated-browser copies pending); public snippets
 alone produced these registries.
+
+## 13. NDWC0-like shops registry (2026-12-15)
+
+Search for shops like NDWC0 (curated vintage tailoring webshops) in
+four sweeps. **~90 shops verified; zero DB 52L era-matched items in
+any of them** — consistent with §8/§9. Armani tailoring stock per shop
+is typically 0–2 live pieces, mostly sold, wrong-size or 1990s+.
+Integration value is drop-catching, not current 52L stock.
+
+**Machine-readable first (Shopify `products.json` / feeds verified):**
+- **SYLK Manchester** — 434 Armani items, 93 in stock; 16 suit titles
+  (all SB), 11 DB jackets/coats; 42L/44L facets exist, no DB suit yet.
+  Ships to CH (£12.95 Europe). Top UK candidate.
+- **Hamlet's Vintage NYC** — Shopify, mens tailoring with full
+  measurements (live R52 SB blazer $399, tag-46 SB $399).
+- **Ian Drummond Vintage (Canada)** — Shopify, mens suits/blazers
+  collection; 2 live Armani blazers (C42 SB).
+- **NISHIKINO Vintage Kyoto** — Shopify, structured suit specs;
+  3 Armani suits (48 sold / 54 / 56 live, all regular).
+- **Herr Judit Stockholm** — Shopify, live Le Collezioni jacket
+  54R/77.5 cm (era+size fail, but clean feed).
+- **Final Layer Berlin** — Shopify, self-declared Armani specialist;
+  currently 1 live Armani vest, suits rotate in-store.
+- **Paul's Zürich** — Shopify 228 pcs, 1 live Armani jacket (M).
+- **Rumors Amsterdam** — WebshopApp RSS/sitemap; Armani brand page
+  currently sweater+trousers only.
+- **Sanpetuna (already integrated by URL)** — upgrade path: scheduled
+  crawl of `/collections/giorgio-armani` + `/collections/suits-blazers`
+  (currently 4 pcs, all sold).
+- **Kissmet (BASE, Tokyo)** — fetchable Armani search feed (~21 items,
+  slacks/jackets rotating). **ASYM Seoul** (Café24, 64 Armani items,
+  zero suits). **Thrifted / Dwylo / Vintage Threads / Harlequin (IE)**
+  Shopify feeds verified 200 (yield 0–5 Armani tailoring today).
+
+**IG/FB/DM-only leads (no feed; human follow-up):** Ebreo Vintage
+Brooklyn (Armani specialist, Gigolo-era racks per GQ — highest-value
+DM target), Kaartinen & Kuusela Helsinki (in-store Armani suits incl.
+Borgo 21 + 80s runway pieces per their blog; webshop shows 0),
+Wsiura/Sander22 Berlin (archive Armani claims, no indexed suit posts),
+King of Fools Tokyo (Armani specialist IRL-only, no sizes published),
+Napoli Centrale Stockholm (Armani jacket 1,500 kr sighted 2025),
+Vestige Clothing London (DB suit posts on IG, no webshop).
+
+**Dead ends worth recording:** Blue Rinse domain hijacked (concrete
+company now); Urban Fox Bristol webshop hijack-risk (dropship stock);
+Liberty Joy / Tweedmans own searches = zero Armani tailoring;
+Dubizzle Incapsula-blocked; Vinted Norway domain does not exist.
