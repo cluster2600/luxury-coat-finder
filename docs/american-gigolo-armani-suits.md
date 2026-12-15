@@ -454,3 +454,12 @@ zero live DB 52L suit sets era-matched in every completed slice**
   **no Armani trousers, no other Armani piece** — set completion
   definitively negative for the €40 jacket. Dealers A.n.g.e.l.o. /
   Cavalli e Nastri / Humana / Mercatino: no live men's DB 52 stock.
+- **Germany deep:** zero DB 52L sets (Vinted.de brand catalogs
+  paginated p1–p5, Kleinanzeigen browser-verified, eBay.de variants).
+  The eBay.de anthracite DB 52 lead (940139632854) has now ENDED;
+  photo inspection + factory ticket confirmed ventless back, GFT
+  manufacture, pleated trousers — but ticket reads **42REG**, so
+  Regular, never Long-eligible. The unverifiable Kleinanzeigen €450
+  "early-1980s archive" piece resolved at last: seller-estimated
+  **48REG, 78 cm** — wrong size. Live DE DB sets are NWT Emporio 50s
+  (one Certilogo-excluded).
