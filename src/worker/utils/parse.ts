@@ -431,6 +431,19 @@ const SHORT_CUT = /pea[\s-]?coat|peacoat|caban(?:jacke)?|car[\s-]?coat|bomber|pu
 const LONG_CUT = /longline|long[\s-]?line|(?<![\p{L}])long(?![\p{L}])|maxi|full[\s-]length|ankle[\s-]length|floor[\s-]length|calf[\s-]length|lungo|lunga|longue|(?<![\p{L}])lang(?![\p{L}])|greatcoat|great coat|ulster/iu;
 
 /**
+ * Original 1990s Polo Sport grails (Stadium / P-Wing / Snow Beach) measure
+ * ~93 cm — under the 95 cm short hide — but are among the most sought-after
+ * resale pieces in the category (docs/ralph-lauren-mens-identification.md
+ * §7.3). Title words alone must never file them as "short". Mirrored by the
+ * title exception in the short-cut condition in utils/search.ts.
+ */
+export const GRAIL_SHORT_EXCEPTION = /\bstadium\b|p[\s-]?wing|snow[\s-]?beach/iu;
+
+export function isGrailShortException(title: string | null | undefined): boolean {
+  return Boolean(title && GRAIL_SHORT_EXCEPTION.test(title));
+}
+
+/**
  * Coat length class from words in the title. A coat you want at 120 cm is
  * never a pea coat, bomber or puffer. "short" wins over "long" ("short
  * puffer with long sleeves"), except when the title explicitly says long-line.
@@ -439,6 +452,7 @@ export function detectCut(title: string): Cut | null {
   if (!title) return null;
   const long = LONG_CUT.test(title);
   const short = SHORT_CUT.test(title);
+  if (isGrailShortException(title)) return long ? 'long' : null;
   if (short && !/longline|long[\s-]?line|full[\s-]length|maxi/iu.test(title)) return 'short';
   if (long) return 'long';
   return null;

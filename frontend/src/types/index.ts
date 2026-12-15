@@ -82,6 +82,17 @@ export interface Product {
   vicunaHidden?: boolean;
   /** "G. Armani exclusive for MILANO VICE" boutique label read in the photos. */
   milanoVice?: boolean;
+  /** Hidden-gem score 0–100: label truth vs the ad's claims. */
+  hiddenGemScore?: number | null;
+  hiddenGemReasons?: string[];
+  /** Ralph Lauren line read off the neck label (purple_label, polo, rrl…). */
+  rlLine?: string | null;
+  /** Country on a printed "Made in …" care-label line, normalised. */
+  labelOrigin?: string | null;
+  /** "Made in Mexico of USA fabric": sewn abroad from US cloth, not USA-made. */
+  labelOriginOfUsaFabric?: boolean;
+  /** Fit-tab words read off the label ("Custom Slim Fit"…). */
+  rlFit?: string | null;
   /** Fur on the collar / inside the coat; furKind = mink, fox… ('faux' for imitation). */
   furCollar?: boolean;
   furLining?: boolean;
@@ -210,6 +221,9 @@ export interface LabelFactsText {
   composition_text?: string | null;
   size_text?: string | null;
   brand_text?: string | null;
+  line_text?: string | null;
+  origin_text?: string | null;
+  model_text?: string | null;
   /** Every label transcription joined with " | ". */
   text?: string | null;
   /** 1-based photo numbers that showed a label. */

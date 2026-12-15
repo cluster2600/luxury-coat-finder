@@ -71,7 +71,13 @@ const STYLES = [
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
   { value: 'milano_vice', label: 'Milano Vice label', hint: '“G. Armani exclusive for MILANO VICE” boutique label read in the photos' },
+  { value: 'purple_label', label: 'Purple Label', hint: 'Ralph Lauren Purple Label read on the neck label in the photos' },
+  { value: 'made_in_italy', label: 'Made in Italy (label)', hint: 'Printed “Made in Italy” read on the care label in the photos' },
+  { value: 'made_in_usa', label: 'Made in USA (label)', hint: 'Printed “Made in USA” on the care label — “of USA fabric” abroad does not count' },
+  { value: 'made_in_uk', label: 'Made in UK (label)', hint: 'Printed Made in England/UK/Great Britain read on the care label' },
+  { value: 'made_in_china', label: 'Made in China (label)', hint: 'Printed “Made in China” read on the care label in the photos' },
   { value: 'mislabeled', label: 'Mislabeled by seller', hint: 'The label in the photos contradicts the listing (composition, size, brand) — red tag' },
+  { value: 'hidden_gem', label: 'Hidden gem', hint: 'Label photos reveal a premium brand/fibre the seller missed or mislabeled' },
   { value: 'fur', label: 'Fur collar / lining', hint: 'Real fur on the collar or inside (mink, fox, astrakhan…)' },
   { value: 'vicuna_fabric', label: 'Vicuña fabric', hint: 'Cloth lengths for a tailor, instead of coats' },
 ];

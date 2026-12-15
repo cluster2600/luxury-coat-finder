@@ -43,6 +43,18 @@ export const MislabeledBadge = ({ product, size = 'sm' }: { product: Product; si
   );
 };
 
+/** Gold "hidden gem" tag: label photos reveal more value than the ad claims. */
+export const HiddenGemBadge = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
+  const score = product.hiddenGemScore ?? 0;
+  if (score < 50) return null;
+  const reasons = (product.hiddenGemReasons ?? []).join('; ');
+  return (
+    <Badge variant="gold" size={size} dot title={reasons ? `Hidden gem ${Math.round(score)}/100 — ${reasons}` : `Hidden gem ${Math.round(score)}/100`}>
+      hidden gem {Math.round(score)}
+    </Badge>
+  );
+};
+
 /** "size unconfirmed" / "length unconfirmed" chips for listings we couldn't verify. */
 export const ConfirmationBadges = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
   const sizeUnknown = product.sizeConfirmed === false;
@@ -151,6 +163,7 @@ export const ProductCard = ({
               {product.sizeEu && <Badge size="sm">EU {product.sizeEu}{product.sizeLength ?? ''}</Badge>}
               {product.lengthCm && <Badge size="sm">{product.lengthCm} cm</Badge>}
               <MislabeledBadge product={product} />
+              <HiddenGemBadge product={product} />
               <ConfirmationBadges product={product} />
             </div>
           </div>
@@ -192,6 +205,7 @@ export const ProductCard = ({
             <div className="flex gap-1.5">
               {discount > 0 && <Badge variant="danger" size="sm">-{discount}%</Badge>}
               <MislabeledBadge product={product} />
+              <HiddenGemBadge product={product} />
               {(product.materialVicunaPct > 0 || product.materialVicunaPct === -1) && (
                 <Badge variant="gold" size="sm" dot title={product.vicunaHidden ? 'Read on the label; the seller does not mention vicuña' : undefined}>
                   {product.vicunaHidden ? 'Hidden vicuña' : 'Vicuña'}
@@ -200,6 +214,16 @@ export const ProductCard = ({
               {product.milanoVice && (
                 <Badge variant="gold" size="sm" dot title="Read on the label in the photos: G. Armani exclusive for MILANO VICE">
                   Milano Vice
+                </Badge>
+              )}
+              {product.rlLine === 'purple_label' && (
+                <Badge variant="gold" size="sm" dot title="Ralph Lauren Purple Label read on the neck label in the photos">
+                  Purple Label
+                </Badge>
+              )}
+              {(product.labelOrigin === 'Italy' || product.labelOrigin === 'USA' || product.labelOrigin === 'UK') && (
+                <Badge variant="luxury" size="sm" title={`Printed on the care label in the photos: Made in ${product.labelOrigin}`}>
+                  Made in {product.labelOrigin}
                 </Badge>
               )}
               {(product.furCollar || product.furLining) && product.furKind !== 'faux' && (

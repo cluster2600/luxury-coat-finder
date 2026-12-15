@@ -47,10 +47,28 @@ describe('buildSearchQuery', () => {
   it('hides womenswear and short cuts by default', () => {
     const { query } = buildSearchQuery(filters);
     expect(query).toContain("(gender IS NULL OR gender <> 'women')");
-    expect(query).toContain("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit')");
+    expect(query).toContain("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit'");
+    // Grail exception: Stadium/P-Wing/Snow Beach stay visible though short.
+    expect(query).toContain("LIKE '%stadium%'");
+    expect(query).toContain("LIKE '%p-wing%'");
+    expect(query).toContain("LIKE '%snow beach%'");
     const all = buildSearchQuery({ ...filters, gender: 'any', includeShort: true }).query;
     expect(all).not.toContain('gender');
     expect(all).not.toContain('cut IS NULL');
+  });
+
+  it('filters on the Purple Label line and printed origin styles', () => {
+    expect(buildSearchQuery({ styles: ['purple_label'] }).query).toContain("rl_line = 'purple_label'");
+    const italy = buildSearchQuery({ styles: ['made_in_italy'] });
+    expect(italy.query).toContain('label_origin IN (?)');
+    expect(italy.params).toContain('Italy');
+    const several = buildSearchQuery({ styles: ['made_in_usa', 'made_in_uk', 'made_in_china'] });
+    expect(several.query).toContain('label_origin IN (?,?,?)');
+    expect(several.params).toEqual(expect.arrayContaining(['USA', 'UK', 'China']));
+    // Params stay aligned when an origin style combines with a sized filter.
+    const combined = buildSearchQuery({ styles: ['made_in_italy'], targetSizeEu: '52' });
+    expect(combined.query.indexOf('label_origin IN')).toBeLessThan(combined.query.indexOf('size_eu = ?'));
+    expect(combined.params).toEqual(['Italy', '52', 52, 52]);
   });
 
   it('can include black with excludedColors=none', () => {
@@ -102,6 +120,11 @@ describe('buildSearchQuery', () => {
     expect(any.query).toContain("OR COALESCE(garment, 'coat') = 'suit'");
   });
 
+  it('filters hidden gems by score', () => {
+    const { query } = buildSearchQuery({ styles: ['hidden_gem'] });
+    expect(query).toContain('COALESCE(hidden_gem_score, 0) >= 50');
+  });
+
   it('filters per brand, case-insensitively, any of the selected brands', () => {
     const one = buildSearchQuery({ preferredBrands: ['Kiton'] });
     expect(one.query).toContain('LOWER(brand) IN (?)');
@@ -149,6 +172,19 @@ describe('calculateScores', () => {
 
   it('does not punish a single-fibre coat when several fibres are requested', () => {
     expect(calculateScores(confirmed, filters).materialScore).toBe(1);
+  });
+
+  it('floats Purple Label / RRL / Black Label above mainline on line tier alone', () => {
+    const plain = calculateScores(unknown, filters).totalScore;
+    expect(calculateScores({ ...unknown, rlLine: 'purple_label' }, filters).totalScore).toBeGreaterThan(plain);
+    expect(calculateScores({ ...unknown, rlLine: 'rrl' }, filters).totalScore).toBeGreaterThan(plain);
+    expect(calculateScores({ ...unknown, rlLine: 'black_label' }, filters).totalScore).toBeGreaterThan(plain);
+    expect(calculateScores({ ...unknown, rlLine: 'purple_label' }, filters).totalScore)
+      .toBeGreaterThan(calculateScores({ ...unknown, rlLine: 'polo' }, filters).totalScore);
+    // Lauren/Chaps are neutral, never penalised; the boost never exceeds 1.
+    expect(calculateScores({ ...unknown, rlLine: 'lauren' }, filters).totalScore).toBe(plain);
+    expect(calculateScores({ ...unknown, rlLine: 'chaps' }, filters).totalScore).toBe(plain);
+    expect(calculateScores({ ...confirmed, rlLine: 'purple_label' }, filters).totalScore).toBe(1);
   });
 });
 

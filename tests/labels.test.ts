@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyLabelCheck, compositionFromLabel, hasMilanoViceLabel, parseLabelAnswer, sizeFromLabel } from '../src/worker/services/labels';
+import { applyLabelCheck, compositionFromLabel, countryFromLabel, hasMilanoViceLabel, parseLabelAnswer, rlFitFromLabel, rlLineFromLabel, sizeFromLabel } from '../src/worker/services/labels';
 
 describe('compositionFromLabel', () => {
   it('reads a complete outer-fabric label', () => {
@@ -35,14 +35,86 @@ describe('sizeFromLabel', () => {
 
 describe('parseLabelAnswer', () => {
   it('extracts JSON and keeps only photos that were sent', () => {
-    const raw = 'Here: {"labels":[{"photo":7,"kind":"composition","text":"90% WO 10% CA"},{"photo":99,"kind":"size","text":"52"}],"composition_text":"90% wool 10% cashmere","size_text":"null","brand_text":"Kiton"}';
+    const raw = 'Here: {"labels":[{"photo":7,"kind":"composition","text":"90% WO 10% CA"},{"photo":99,"kind":"size","text":"52"}],"composition_text":"90% wool 10% cashmere","size_text":"null","brand_text":"Kiton","line_text":"PURPLE LABEL","origin_text":"Made in Italy","model_text":"Custom Slim Fit"}';
     expect(parseLabelAnswer(raw, [5, 6, 7, 8])).toEqual({
       composition_text: '90% wool 10% cashmere',
       size_text: null,
       brand_text: 'Kiton',
+      line_text: 'PURPLE LABEL',
+      origin_text: 'Made in Italy',
+      model_text: 'Custom Slim Fit',
       text: '90% WO 10% CA',
       photos: [7],
     });
+  });
+});
+
+describe('rlLineFromLabel', () => {
+  it('reads the line from the exact neck-label words', () => {
+    expect(rlLineFromLabel('RALPH LAUREN PURPLE LABEL')).toBe('purple_label');
+    expect(rlLineFromLabel('POLO RALPH LAUREN')).toBe('polo');
+    expect(rlLineFromLabel('Polo by Ralph Lauren')).toBe('polo');
+    expect(rlLineFromLabel('Polo Sport Ralph Lauren')).toBe('polo');
+    expect(rlLineFromLabel('RRL')).toBe('rrl');
+    expect(rlLineFromLabel('Double RL')).toBe('rrl');
+    expect(rlLineFromLabel('RLX Ralph Lauren')).toBe('rlx');
+    expect(rlLineFromLabel('Rugby Ralph Lauren')).toBe('rugby');
+    expect(rlLineFromLabel('CHAPS by Ralph Lauren')).toBe('chaps');
+  });
+
+  it('LAUREN first is the diffusion line, never Black Label', () => {
+    expect(rlLineFromLabel('LAUREN RALPH LAUREN')).toBe('lauren');
+    expect(rlLineFromLabel('Lauren Ralph Lauren', 'Made in China')).toBe('lauren');
+  });
+
+  it('a bare RALPH LAUREN neck label is Black Label; Collection is not', () => {
+    expect(rlLineFromLabel('RALPH LAUREN')).toBe('black_label');
+    expect(rlLineFromLabel('Ralph Lauren Collection')).toBeNull();
+  });
+
+  it('returns null when no RL line words are read', () => {
+    expect(rlLineFromLabel('Kiton', 'Made in Italy')).toBeNull();
+    expect(rlLineFromLabel(null, undefined, '')).toBeNull();
+    expect(rlLineFromLabel()).toBeNull();
+  });
+});
+
+describe('countryFromLabel', () => {
+  it('reads the printed origin line', () => {
+    expect(countryFromLabel('Made in Italy')).toEqual({ country: 'Italy', ofUsaFabric: false, raw: 'Made in Italy' });
+    expect(countryFromLabel('MADE IN U.S.A.')).toMatchObject({ country: 'USA' });
+    expect(countryFromLabel('Made in China')).toMatchObject({ country: 'China' });
+    expect(countryFromLabel('RN 41381 CA 56658 Made in Vietnam')).toMatchObject({ country: 'Vietnam' });
+  });
+
+  it('normalises England/Great Britain to UK (not a fake marker)', () => {
+    expect(countryFromLabel('Made in England')).toMatchObject({ country: 'UK' });
+    expect(countryFromLabel('Made in Great Britain')).toMatchObject({ country: 'UK' });
+    expect(countryFromLabel('Made in UK')).toMatchObject({ country: 'UK' });
+  });
+
+  it('"of USA fabric" abroad is not USA-made', () => {
+    expect(countryFromLabel('MADE IN MEXICO OF USA FABRIC')).toMatchObject({ country: 'Mexico', ofUsaFabric: true });
+  });
+
+  it('"of imported components" under USA is a genuine USA origin', () => {
+    expect(countryFromLabel('Made in USA of imported components')).toMatchObject({ country: 'USA', ofUsaFabric: false });
+  });
+
+  it('an RN number alone never yields a country', () => {
+    expect(countryFromLabel('RN 41381')).toBeNull();
+    expect(countryFromLabel('Supplier# 0200000713 Material# 710548561001')).toBeNull();
+    expect(countryFromLabel(null, '')).toBeNull();
+  });
+});
+
+describe('rlFitFromLabel', () => {
+  it('prefers the most specific fit tab', () => {
+    expect(rlFitFromLabel('Custom Slim Fit')).toBe('Custom Slim Fit');
+    expect(rlFitFromLabel('Slim Fit')).toBe('Slim Fit');
+    expect(rlFitFromLabel('Classic Fit')).toBe('Classic Fit');
+    expect(rlFitFromLabel('Polo Soft')).toBe('Polo Soft');
+    expect(rlFitFromLabel('Made in Italy')).toBeNull();
   });
 });
 
@@ -119,6 +191,35 @@ describe('applyLabelCheck', () => {
     expect(corrections).toEqual([]);
     expect(runs).toEqual([]);
     expect(env.AI.run).not.toHaveBeenCalled();
+  });
+
+  it('records the Ralph Lauren line, printed origin and fit from the labels', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]).buffer, {
+      headers: { 'Content-Type': 'image/jpeg' },
+    })));
+    const { env, runs } = fakeLabelEnv();
+    (env as any).AI.run = vi.fn(async () => ({
+      response: {
+        labels: [
+          { photo: 1, kind: 'brand', text: 'PURPLE LABEL' },
+          { photo: 1, kind: 'care', text: 'Made in Italy' },
+        ],
+        composition_text: null,
+        size_text: null,
+        brand_text: 'RALPH LAUREN',
+        line_text: 'PURPLE LABEL',
+        origin_text: 'Made in Italy',
+        model_text: 'Custom Slim Fit',
+      },
+    }));
+    const corrections = await applyLabelCheck(env, 'grailed:1');
+    expect(corrections).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'rl_line', to: 'purple_label' }),
+      expect.objectContaining({ field: 'rl_origin', to: 'Italy' }),
+      expect.objectContaining({ field: 'rl_fit', to: 'Custom Slim Fit' }),
+    ]));
+    expect(runs[0]).toContain('rl_line');
+    expect(runs[0]).toContain('label_origin');
   });
 
   it('reads the only photo of a single-photo listing and marks it checked', async () => {

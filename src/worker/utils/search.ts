@@ -61,7 +61,9 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   if (filters.gender !== 'any') conditions.push("(gender IS NULL OR gender <> 'women')");
   // Long coats by default: pea coats, bombers, puffers etc. are hidden unless includeShort.
   // (Suit jackets are not overcoats; the short-cut hide does not apply to them.)
-  if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit')");
+  // Grail exception: original Stadium / P-Wing / Snow Beach pieces measure
+  // ~93 cm but must stay visible (mirrors isGrailShortException in parse.ts).
+  if (!filters.includeShort) conditions.push("(cut IS NULL OR cut <> 'short' OR COALESCE(garment, 'coat') = 'suit' OR LOWER(COALESCE(title, '')) LIKE '%stadium%' OR LOWER(COALESCE(title, '')) LIKE '%p-wing%' OR LOWER(COALESCE(title, '')) LIKE '%snow beach%')");
 
   // The same coat on two platforms is shown once.
   conditions.push('duplicate_of IS NULL');
@@ -93,8 +95,23 @@ export function buildSearchQuery(filters: SearchFilters): { query: string; param
   // Fur on the collar or inside (real fur; imitation is left out).
   if (styles.includes('fur')) conditions.push("(fur_collar = 1 OR fur_lining = 1) AND COALESCE(fur_kind, '') <> 'faux'");
   if (styles.includes('hidden_vicuna')) conditions.push('vicuna_hidden = 1');
+  // Hidden gems: label photos reveal a premium brand/fibre the ad missed or mislabeled.
+  if (styles.includes('hidden_gem')) conditions.push('COALESCE(hidden_gem_score, 0) >= 50');
   // "G. Armani exclusive for MILANO VICE" boutique label read in the photos.
   if (styles.includes('milano_vice')) conditions.push('milano_vice = 1');
+  // Ralph Lauren Purple Label, read off the neck label in the photos.
+  if (styles.includes('purple_label')) conditions.push("rl_line = 'purple_label'");
+  // Printed origin read off the care label: alternatives (Italy OR USA…).
+  // "Made in Mexico of USA fabric" stores Mexico, so it never matches USA.
+  const originByStyle: Record<string, string> = {
+    made_in_italy: 'Italy',
+    made_in_usa: 'USA',
+    made_in_uk: 'UK',
+    made_in_china: 'China',
+  };
+  const origins = styles.filter(style => style in originByStyle).map(style => originByStyle[style]);
+  if (origins.length) conditions.push(`label_origin IN (${origins.map(() => '?').join(',')})`);
+  if (origins.length) params.push(...origins);
   // Seller mislabeled the listing: a label correction that contradicts an
   // existing seller value (filling a missing one does not count), or a
   // hidden-vicuña find. Mirrors contradictsSellerValue in utils/format.ts.
@@ -227,6 +244,14 @@ export function calculateScores(product: Record<string, any>, filters: SearchFil
     queryScore = Math.max(similarity ?? 0, wordHit ? 0.75 : 0);
     totalScore = totalScore * 0.6 + queryScore * 0.4;
   }
+
+  // Ralph Lauren line tier is a small ranking signal, never a filter: a
+  // label-read Purple Label / RRL / Black Label floats above mainline Polo,
+  // Lauren and Chaps stay neutral (China-made RRL/Purple hand-knits must not
+  // be hidden on origin — the boost keys on line only).
+  const RL_LINE_BOOST: Record<string, number> = { purple_label: 0.1, rrl: 0.08, black_label: 0.05, polo: 0.02 };
+  const rlBoost = RL_LINE_BOOST[String(product.rlLine ?? '')] ?? 0;
+  if (rlBoost) totalScore = Math.min(1, totalScore + rlBoost);
 
   const round = (value: number) => Math.round(value * 100) / 100;
   return {

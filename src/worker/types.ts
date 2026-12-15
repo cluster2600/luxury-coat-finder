@@ -170,6 +170,10 @@ export interface ProductData {
   /** Tailoring length suffix as stated: 'L' | 'R' | 'S' (e.g. 52L, 42L). */
   sizeLength?: string | null;
 
+  /** Hidden-gem score 0–100: label truth vs the ad's claims (utils/gem). */
+  hiddenGemScore?: number | null;
+  hiddenGemReasons?: string | null;
+
   sizeEu: string | null;
   sizeUs: string | null;
   sizeUk: string | null;

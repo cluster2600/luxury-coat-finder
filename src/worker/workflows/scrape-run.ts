@@ -41,7 +41,7 @@ export const VICUNA_QUERIES = ['vicuna', 'vicuna overcoat', 'loro piana vicuna',
  * More listings: sellers often name the house and the cut, not the fibre.
  * The coat section and the parsers then sort out size, length and material.
  */
-export const HOUSE_QUERIES = ['loro piana coat', 'kiton coat', 'brioni coat', 'zegna coat', 'brunello cucinelli coat', 'cesare attolini coat', 'isaia coat', 'belvest coat', 'canali coat', 'ralph lauren purple label coat', 'agnona coat', 'polo coat', 'chesterfield coat', 'camel overcoat', 'ulster coat'];
+export const HOUSE_QUERIES = ['loro piana coat', 'kiton coat', 'brioni coat', 'zegna coat', 'brunello cucinelli coat', 'cesare attolini coat', 'isaia coat', 'belvest coat', 'canali coat', 'agnona coat', 'chesterfield coat', 'camel overcoat', 'ulster coat'];
 
 export const HIDDEN_VICUNA_QUERIES = ['vintage wool overcoat', 'bespoke overcoat', 'tailor made overcoat', 'vintage camel overcoat', 'vintage brown overcoat'];
 
@@ -93,6 +93,48 @@ export const ARMANI_QUERIES = [
 ];
 
 /**
+ * Ralph Lauren men's (docs/ralph-lauren-mens-identification.md §7.4, §8):
+ * sub-line × fibre × cut phrases that surface the coats that realise money.
+ * "polo coat" is always qualified — bare, it pulls polo shirts, women's
+ * coats and any camel coat. Bare "vicuna" is never queried (it is a Lauren
+ * colourway name in resale, not the fibre).
+ */
+export const RALPH_LAUREN_QUERIES = [
+  'ralph lauren purple label coat',
+  'ralph lauren purple label cashmere coat',
+  'ralph lauren purple label overcoat',
+  'purple label cashmere coat',
+  'purple label coat men',
+  'corneliani polo coat',
+  'corneliani ralph lauren coat',
+  'ralph lauren cashmere coat',
+  'ralph lauren cashmere overcoat',
+  'ralph lauren camel coat',
+  'ralph lauren camel hair coat',
+  'ralph lauren wool overcoat',
+  'ralph lauren overcoat',
+  'ralph lauren long coat',
+  'ralph lauren trench coat',
+  'ralph lauren chesterfield coat',
+  'ralph lauren balmacaan coat',
+  'ralph lauren duffle coat',
+  'black label ralph lauren coat',
+  'ralph lauren black label overcoat',
+  'polo by ralph lauren coat',
+  'polo by ralph lauren cashmere coat',
+  'polo by ralph lauren overcoat',
+  'polo ralph lauren coat',
+  'polo ralph lauren overcoat',
+  'polo coat ralph lauren men',
+  'vintage polo ralph lauren coat',
+  'polo ralph lauren made in usa coat',
+  'ralph lauren made in italy coat',
+  'rrl coat',
+  'double rl coat',
+  'ralph lauren peacoat',
+];
+
+/**
  * Searches run inside each platform's men's (coat) section. No size in the
  * query: platforms match "52" as text and drop listings that state the size
  * as "XL" or "42L"; size is filtered and ranked after the detail page is read.
@@ -109,6 +151,7 @@ export const SCHEDULED_QUERIES = [
   ...HOUSE_QUERIES,
   ...MOHAIR_QUERIES,
   ...ARMANI_QUERIES,
+  ...RALPH_LAUREN_QUERIES,
 ];
 
 // Vinted sellers write in their own language; vicuña is searched in each,
@@ -126,7 +169,15 @@ PLATFORM_QUERIES.vinted = [...SCHEDULED_QUERIES, 'manteau vigogne', 'vikunja man
   // The "G. Armani exclusive for MILANO VICE" mohair coat (vinted.fr, €103, XL,
   // sold Dec 2026): sellers title it with fibre + cut, never the label — these
   // exact phrases catch a relist, then the photo label read flags it.
-  'armani mohair edizione limitata', 'cappotto armani mohair limitata', 'giorgio armani mohair edizione limitata'];
+  'armani mohair edizione limitata', 'cappotto armani mohair limitata', 'giorgio armani mohair edizione limitata',
+  // Ralph Lauren in each seller language (identification guide §7.4: Vinted is
+  // weak for Purple coats but surfaces mainline/vintage Polo at low prices).
+  'manteau ralph lauren homme', 'ralph lauren manteau long', 'purple label manteau',
+  'ralph lauren mantel herren', 'ralph lauren wintermantel',
+  'cappotto ralph lauren uomo', 'cappotto lungo ralph lauren',
+  'abrigo ralph lauren hombre',
+  'ralph lauren jas heren',
+  'ralph lauren overcoat men', 'purple label coat men'];
 PLATFORM_QUERIES.ricardo.push('wollmantel herren vintage', 'massanfertigung mantel', 'manteau laine homme vintage');
 // Vicuña cloth for a tailor (kept apart from coats).
 PLATFORM_QUERIES.ricardo.push('loro piana mantel', 'kiton mantel', 'brioni mantel', 'zegna mantel', 'cucinelli mantel', 'herrenmantel kaschmir', 'manteau homme laine cachemire', 'mohair mantel herren');
@@ -139,6 +190,10 @@ PLATFORM_QUERIES.tutti.push('vikunja stoff', 'tissu vigogne', 'wollmantel herren
 // buried under page 1 of the plain brand query.
 PLATFORM_QUERIES.ricardo.push('armani mantel', 'giorgio armani mantel', 'armani collezioni mantel', 'armani wollmantel', 'armani kaschmir mantel', 'armani herren mantel', 'armani trenchcoat herren', 'armani wintermantel', 'manteau armani', 'manteau armani cachemire', 'manteau long armani');
 PLATFORM_QUERIES.tutti.push('armani mantel', 'giorgio armani mantel', 'armani jeans mantel', 'armani kaschmir mantel', 'armani herren mantel', 'manteau armani', 'manteau armani homme');
+// Ralph Lauren by name on the Swiss marketplaces (the live DB already holds
+// Purple Label cashmere coats on ricardo that no RL query ever ran for).
+PLATFORM_QUERIES.ricardo.push('ralph lauren mantel', 'ralph lauren herrenmantel', 'purple label mantel', 'ralph lauren kaschmir mantel', 'ralph lauren trenchcoat herren', 'ralph lauren wintermantel', 'manteau ralph lauren', 'manteau ralph lauren cachemire', 'manteau long ralph lauren');
+PLATFORM_QUERIES.tutti.push('ralph lauren mantel', 'ralph lauren herrenmantel', 'purple label mantel', 'ralph lauren kaschmir mantel', 'manteau ralph lauren', 'manteau ralph lauren homme');
 
 export interface SearchStepResult {
   platform: string;

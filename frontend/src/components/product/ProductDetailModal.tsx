@@ -29,7 +29,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
   // Text transcribed from the listing photos. The joined transcription
   // repeats the dedicated fields, so only its extra pieces are listed apart.
   const labelFacts = product.labelFacts;
-  const labelFieldValues = [labelFacts?.composition_text, labelFacts?.size_text, labelFacts?.brand_text].filter(Boolean) as string[];
+  const labelFieldValues = [labelFacts?.composition_text, labelFacts?.size_text, labelFacts?.brand_text, labelFacts?.line_text, labelFacts?.origin_text, labelFacts?.model_text].filter(Boolean) as string[];
   const labelTextLines = (labelFacts?.text || '')
     .split(' | ')
     .map(line => line.trim())
@@ -174,12 +174,15 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
               </div>
             )}
 
-            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelTextLines.length > 0 || (product.labelCorrections?.length ?? 0) > 0) && (
+            {(labelFacts?.composition_text || labelFacts?.size_text || labelFacts?.brand_text || labelFacts?.line_text || labelFacts?.origin_text || labelFacts?.model_text || labelTextLines.length > 0 || (product.labelCorrections?.length ?? 0) > 0) && (
               <div className="mb-6 border-t border-luxury-200 pt-6">
                 <h3 className="mb-1 text-sm font-medium text-luxury-700">Text read from photos</h3>
                 <p className="mb-3 text-xs text-luxury-500">Transcribed from the listing photos — sewn-in labels first, then any other legible text.</p>
                 <div className="space-y-2 text-sm text-luxury-700">
                   {labelFacts?.brand_text && <p><span className="font-medium text-luxury-900">Brand label:</span> {labelFacts.brand_text}</p>}
+                  {labelFacts?.line_text && <p><span className="font-medium text-luxury-900">Line label:</span> {labelFacts.line_text}</p>}
+                  {labelFacts?.origin_text && <p><span className="font-medium text-luxury-900">Origin label:</span> {labelFacts.origin_text}</p>}
+                  {labelFacts?.model_text && <p><span className="font-medium text-luxury-900">Fit/model label:</span> {labelFacts.model_text}</p>}
                   {labelFacts?.composition_text && <p><span className="font-medium text-luxury-900">Composition label:</span> {labelFacts.composition_text}</p>}
                   {labelFacts?.size_text && <p><span className="font-medium text-luxury-900">Size label:</span> {labelFacts.size_text}</p>}
                   {(product.labelCorrections ?? []).map((correction, i) => (
@@ -266,6 +269,9 @@ const CORRECTION_FIELD_LABELS: Record<string, string> = {
   gender: 'gender',
   vicuna_hidden: 'vicuña',
   milano_vice: 'boutique label',
+  rl_line: 'line',
+  rl_origin: 'origin',
+  rl_fit: 'fit',
 };
 
 function formatCorrectionValue(value: unknown): string {

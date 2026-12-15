@@ -239,6 +239,14 @@ describe('detectCut', () => {
     expect(detectCut(title)).toBe(expected);
   });
 
+  it('never files a Stadium/P-Wing/Snow Beach grail as short from its title', () => {
+    // The reissue Winter Stadium Parka measures 93.3 cm but is a grail.
+    expect(detectCut('Polo Ralph Lauren Winter Stadium Down Parka')).toBeNull();
+    expect(detectCut('Polo Stadium P-Wing anorak')).toBeNull();
+    expect(detectCut('Vintage Polo Snow Beach jacket')).toBeNull();
+    expect(detectCut('Stadium long coat')).toBe('long');
+  });
+
   it('cutFromLength', () => {
     expect(cutFromLength(80)).toBe('short');
     expect(cutFromLength(118)).toBe('long');

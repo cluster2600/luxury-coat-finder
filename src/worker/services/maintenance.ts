@@ -1,6 +1,7 @@
 import type { Env } from '../types';
 import { classifyCoat, detectFur, isFabric, isBookTitle, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
+import { scoreHiddenGem } from '../utils/gem';
 import { enqueueEnrich } from './scraper';
 import { OWNER_ID } from './preferences';
 import { styleFromText } from './style';
@@ -34,6 +35,7 @@ export interface MaintenanceSummary {
   duplicatesMerged: number;
   queuedLength: number;
   queuedLabels: number;
+  hiddenGemScored: number;
   womenBrandFixed: number;
   styleFromText: number;
   queuedStyle: number;
@@ -55,7 +57,7 @@ export async function runMaintenance(
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
   const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
-  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, books: 0, classifiedNulls: 0, duplicatesMerged: 0, furFromText: 0 };
+  const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, hiddenGemScored: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, books: 0, classifiedNulls: 0, duplicatesMerged: 0, furFromText: 0 };
   const now = new Date().toISOString();
 
   // 1. Lost jobs
@@ -320,12 +322,15 @@ export async function runMaintenance(
         OR (photos_stored_at IS NOT NULL AND label_checked_at IS NOT NULL AND label_checked_at < photos_stored_at))
       AND is_active = 1 AND is_sold = 0
       AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)
-    -- First Armani listings (Milano Vice label hunt), then the likeliest
-    -- hidden vicuña: no fine fibre stated, in vicuña's natural browns or
-    -- with no real brand (vintage, tailor-made). Then the listings already
-    -- in a fine fibre, to correct their composition.
+    -- First Armani listings (Milano Vice label hunt) and Ralph Lauren
+    -- listings (line/origin label hunt), then the likeliest hidden vicuña:
+    -- no fine fibre stated, in vicuña's natural browns or with no real brand
+    -- (vintage, tailor-made). Then the listings already in a fine fibre, to
+    -- correct their composition.
     ORDER BY CASE
-        WHEN LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%' THEN 0
+        WHEN LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%'
+          OR LOWER(COALESCE(title, '')) LIKE '%ralph lauren%' OR LOWER(COALESCE(brand, '')) LIKE '%ralph lauren%'
+          OR LOWER(COALESCE(title, '')) LIKE '%purple label%' OR LOWER(COALESCE(brand, '')) LIKE '%purple label%' THEN 0
         WHEN ${NO_TARGET_FIBRE}
           AND (LOWER(COALESCE(color_primary, '')) LIKE '%camel%' OR LOWER(COALESCE(color_primary, '')) LIKE '%brown%'
             OR LOWER(COALESCE(color_primary, '')) LIKE '%tan%' OR LOWER(COALESCE(color_primary, '')) LIKE '%beige%'
@@ -347,6 +352,35 @@ export async function runMaintenance(
     })));
   }
   summary.queuedLabels = labelChecks.results.length;
+
+  // 5c'''''. Hidden-gem backfill: score listings whose labels were read
+  // before scoring existed (the label reader scores new reads itself).
+  const gemRows = await env.DB.prepare(`
+    SELECT id, brand, size_eu, label_facts,
+      ${MATERIAL_KEYS.map(key => `material_${key}_pct`).join(', ')}
+    FROM products
+    WHERE hidden_gem_score IS NULL AND label_checked_at IS NOT NULL AND is_active = 1
+    ORDER BY label_checked_at DESC LIMIT 300
+  `).all<Record<string, unknown>>();
+  const gemStatements = gemRows.results.map(row => {
+    let labelBrand: string | null = null;
+    try {
+      const facts = JSON.parse(String(row.label_facts || '{}')) as { brand_text?: string | null };
+      labelBrand = normaliseBrand(facts.brand_text);
+    } catch { /* keep seller brand */ }
+    const gem = scoreHiddenGem({
+      sellerBrand: (row.brand as string | null) ?? null,
+      trueBrand: labelBrand ?? (row.brand as string | null) ?? null,
+      materials: Object.fromEntries(MATERIAL_KEYS.map(key => [key, Number(row[`material_${key}_pct`] ?? 0)])),
+      sizeEu: (row.size_eu as string | null) ?? null,
+    });
+    return env.DB.prepare('UPDATE products SET hidden_gem_score = ?, hidden_gem_reasons = ? WHERE id = ?')
+      .bind(gem.score, JSON.stringify(gem.reasons), row.id as string);
+  });
+  for (let i = 0; i < gemStatements.length; i += 100) {
+    await env.DB.batch(gemStatements.slice(i, i + 100));
+  }
+  summary.hiddenGemScored = gemStatements.length;
 
   // 5d. Store photos in R2 for every live listing that doesn't have them yet.
   // Photo storage is no longer candidate-gated either: the label check above
