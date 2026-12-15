@@ -581,3 +581,38 @@ manufacturer tab (GFT etc.), Certilogo shot if present, pocket/button/
 hem macros, cm measurements (jacket back length, shoulder, sleeve;
 trouser waist/inseam), and title/structured/tag sizes recorded
 separately — never merged.
+
+## 12. Hidden-gem system + IG/FB small-shop hunt (2026-12-15)
+
+**System (live, version c8403d7d):** photo-first reconciliation on top
+of the automatic label reader. (1) Brand contradiction: when the
+sewn label's house (brand *family*, e.g. Armani incl. Collezioni/Emporio/
+Mani/Borgonuovo variants) differs from the seller's specific brand, the
+label wins, the listing flags mislabeled, and alerts re-evaluate;
+same-house line refinements apply silently; generic/missing seller
+brands are filled without a mislabel flag. (2) Hidden-gem score
+(0–100, `utils/gem.ts`): premium-house tier (Kiton/Brioni/Loro Piana/
+Hermès 30 … Giorgio Armani 25, Collezioni/Emporio 15) + wrong/generic
+claim bonus (30/20) + best fine fibre (vicuña 40, cashmere 25, alpaca
+20, camel 15, mohair 10) + size present (5), stored with reasons on
+every label read; maintenance backfills already-read listings
+(300/run). Surfaces via the `hidden_gem` style filter (≥50) and a gold
+card badge. Limits: corrections require legible label text in photos
+(blurry/no-label listings score from seller fields only); ingestion
+still depends on seller-text queries + category crawls, so a gem whose
+ad contains no coat/suit/fibre keywords at all can still be missed at
+search time — broad category sweeps are the mitigation in place.
+Eras/date estimation from label evidence is the natural next module
+on the same reconciliation core.
+
+**IG/FB-only small shops:** Italy 12 shops registered, zero DB 52L
+Armani posts indexed (one rejected Emporio short-sleeve blazer);
+DE/NL/Scandinavia ~35 shops, zero scored items (strongest lead:
+Kaartinen & Kuusela Helsinki — in-store Armani suits incl. Borgo 21
+and "80s runway pieces" per their blog, sizes/prices only via IG DM/
+appointment; Wsiura Berlin lists Giorgio Armani 1980s/90s strength
+with no suit post indexed). UAE/Japan: zero scored items (King of
+Fools Tokyo is Armani-specialist IRL-only with no published sizes;
+Dubai IG shops women/streetwear-led). Access: IG/FB native search
+needs user logins (dedicated-browser copies pending); public snippets
+alone produced these registries.
