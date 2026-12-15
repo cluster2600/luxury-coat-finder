@@ -419,3 +419,38 @@ untouched.
 Live DB at compile time: 36 suits total (incl. non-Armani tailoring
 from scheduled suit queries: Kiton, Brioni, Zegna). Armani 52L rows:
 the §4 UK Collezioni piece (era-failed on re-score).
+
+## 9. DB round 2 — deeper re-search (2026-12-15)
+
+Angles: deep Vinted pagination (catalogs 1789/1786 × brand IDs),
+local DB vocabulary per market, seller-closet follow-ups, Marktplaats.nl
+(first search), "complete the set" trousers searches. **Result: still
+zero live DB 52L suit sets era-matched in every completed slice**
+(cross-border, NL/Scandinavia, Italy). Germany deep round pending.
+
+- **Cross-border:** one era-matched set found but **sold out** — The
+  Pure Garb 1980s GA DB wool suit, size 52 (≈L), 79 cm jacket,
+  brown-grey herringbone, pleated trousers (score 6/10). Best new
+  jacket-only: Grailed 107185407 Mani DB wool 42L $150 (ventless
+  claimed, 81.3 cm measured). Targeted DB check
+  `garment=suit&q=double breasted armani` = **0 rows**.
+- **NL/Scandinavia:** zero sets in NL/BE/SE/DK/FI/NO. Marktplaats:
+  `armani+dubbelrijig` = 0 resultaten; only DB Armani hits are a
+  size-48 set and size-46 blazer. Closest new piece: Vinted.nl
+  Collezioni DB set €165, jacket 82 cm measured but **50/R** (wrong
+  chest). Vinted local DB terms (dubbelrijig/dubbelknäppt/
+  dobbeltradet/tuplaknappinen) all returned zero items; EN
+  "double breasted" is the only working DB term. Vinted Norway does
+  not exist (Finn.no is the market; seller follow-up on the Oslo
+  cashmere DB jacket inconclusive — profile login-walled, no
+  trousers publicly linked).
+- **Italy deep:** Vinted.it brand catalogs paginated to exhaustion
+  (Giorgio 1789 complete p1–p3 = 219 items; DB-term searches ≤6 hits,
+  mostly empty states — a 429 hole remains on some unfiltered p4+
+  pages, mitigated by DB-term searches). One new jacket-only:
+  Vinted.it 11182777729 Le Collezioni DB grey tg52 €99, jacket 84 cm —
+  but seller-dated "90's y2k" with broad-shoulder claim (era-suspect,
+  4/10). Subito Alessandria seller (Franca, 7 listings) read in full:
+  **no Armani trousers, no other Armani piece** — set completion
+  definitively negative for the €40 jacket. Dealers A.n.g.e.l.o. /
+  Cavalli e Nastri / Humana / Mercatino: no live men's DB 52 stock.
