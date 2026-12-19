@@ -45,6 +45,25 @@ afterEach(() => {
 });
 
 describe('listing → search → alert', () => {
+  it('keeps vector recommendations in the requested garment, falling back when all neighbours differ', async () => {
+    for (const key of ['1', '2']) {
+      await save({ ...card(key), title: 'Giorgio Armani cashmere overcoat 42L', description: 'Back length 125 cm' });
+    }
+    for (const key of ['3', '4']) await save(card(key));
+    const query = vi.fn().mockResolvedValue({ matches: ['vinted:3', 'vinted:2'].map(productId => ({ metadata: { productId } })) });
+    const cloud = { ...env, LOCAL_MODE: false, VECTORIZE: { getByIds: async () => [{ values: [1] }], query } };
+    const similar = async (key: string) => {
+      const response = await productsRoute.request('/vinted:' + key + '/similar', {}, cloud);
+      expect(response.status).toBe(200);
+      return (await response.json()).data.map((p: { id: string }) => p.id);
+    };
+    expect(await similar('1')).toEqual(['vinted:2']);
+    expect(await similar('4')).toEqual(['vinted:3']);
+    query.mockResolvedValueOnce({ matches: [{ metadata: { productId: 'vinted:3' } }] });
+    expect(await similar('1')).toEqual(['vinted:2']);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the catalogue, owner joins and large facet searches within D1 limits', async () => {
     const statements = vi.spyOn(env.DB, 'prepare');
     await save();
@@ -547,6 +566,25 @@ describe('free discovery and maintenance', () => {
     expect(alerts()).toEqual(['new_match']);
     await expect(enrichProduct(env, id)).rejects.toThrow('disabled');
     await expect(processScrapeQueue({ kind: 'length', productId: id }, env)).rejects.toThrow('disabled');
+  });
+
+  it.each(['title', 'vector'])('checks complete suits across platforms during the %s duplicate sweep', async mode => {
+    await save();
+    const other = { ...card('2'), url: 'https://www.grailed.com/listings/2' };
+    if (mode === 'vector') other.title = 'Armani black two piece suit with matching trousers';
+    await saveProduct(other, 'grailed', env, prices);
+    await save({ ...card('3'), sizeField: '42R', title: card().title.replace('42L', '42R') });
+    expect(get()).toMatchObject({ is_coat: 0, garment: 'suit', suit_set: 'complete' });
+    const cloud = { ...env, LOCAL_MODE: false, SCRAPE_QUEUE: { sendBatch: vi.fn() }, VECTORIZE: {
+      getByIds: async () => [{ values: [1] }],
+      query: async () => ({ matches: [{ score: 1, metadata: { productId: 'grailed:2', platform: 'grailed' } }] }),
+    } };
+    if (mode === 'vector') env.db.exec("UPDATE products SET embedded_at=datetime('now') WHERE id='vinted:1'");
+    const context = mode === 'vector' ? cloud : env;
+    expect((await runMaintenance(context)).duplicatesMerged).toBe(1);
+    expect(get().duplicate_of).toBe('grailed:2');
+    expect(env.db.prepare("SELECT duplicate_of FROM products WHERE id='vinted:3'").get().duplicate_of).toBeNull();
+    expect((await runMaintenance(context)).duplicatesMerged).toBe(0);
   });
 
   it('keeps saved suits in the enrichment queue just once across overlapping maintenance runs', async () => {

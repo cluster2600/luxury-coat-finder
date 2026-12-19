@@ -86,7 +86,7 @@ function DirectoryCard({ entry, count }: { entry: Shop | ShopFind; count: number
       <p className="text-sm leading-relaxed text-luxury-700">{entry.notes}</p>
       <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-luxury-100 pt-3">
         {isShop && count > 0 && (
-          <Link className={linkStyle} to={'/shops?view=finds&q=' + encodeURIComponent(entry.name)}>
+          <Link className={linkStyle} to={'/shops?view=finds&shop=' + entry.id}>
             {count} {count === 1 ? 'find' : 'finds'}
           </Link>
         )}
@@ -119,7 +119,7 @@ function TailorCard({ maker, count }: { maker: Tailor; count: number }) {
       <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t border-luxury-100 pt-3">
         <Link className={linkStyle} to={search + '&garment=suit'}>Tracked suits</Link>
         <Link className={linkStyle} to={search + '&garment=any'}>All mentions</Link>
-        {count > 0 && <Link className={linkStyle} to={'/shops?view=tailor-finds&q=' + encodeURIComponent(maker.name)}>
+        {count > 0 && <Link className={linkStyle} to={'/shops?view=tailor-finds&maker=' + encodeURIComponent(maker.id)}>
           {count} checked {count === 1 ? 'find' : 'finds'}
         </Link>}
       </div>
@@ -127,7 +127,7 @@ function TailorCard({ maker, count }: { maker: Tailor; count: number }) {
   );
 }
 
-function Directory({ shops, finds }: ShopDirectory) {
+export function Directory({ shops, finds }: ShopDirectory) {
   const [params, setParams] = useSearchParams();
   const view = params.get('view') || '';
   const showTailors = view === 'tailors';
@@ -146,6 +146,9 @@ function Directory({ shops, finds }: ShopDirectory) {
   const checked = params.get(flag) === '1';
   const query = params.get('q') || '';
   const inseam = params.get('inseam') || '';
+  const shopId = view === 'finds' ? params.get('shop') : null;
+  const makerId = view === 'tailor-finds' ? params.get('maker') : null;
+  const source = shopId ? shops.find(s => s.id === Number(shopId)) : makerId ? tailors.find(m => m.id === makerId) : null;
   const words = fold(query).split(/\s+/).filter(Boolean);
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -161,7 +164,7 @@ function Directory({ shops, finds }: ShopDirectory) {
     .map(code => ({ value: code || 'global', label: countryName(code) }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const counts = new Map<number, number>();
-  for (const find of finds) {
+  for (const find of armaniFinds) {
     if (find.shop_id) counts.set(find.shop_id, (counts.get(find.shop_id) || 0) + 1);
   }
   const results = all.filter(entry => {
@@ -175,7 +178,11 @@ function Directory({ shops, finds }: ShopDirectory) {
     const isShop = 'kind' in entry;
     if (type && type !== (isShop ? entry.kind : entry.category)) return false;
     if (checked && (isShop ? !entry.online : entry.status !== 'listed')) return false;
-    if (inseam && !isShop && findInseam(entry) !== inseam) return false;
+    if (!isShop) {
+      if (shopId && entry.shop_id !== Number(shopId)) return false;
+      if (makerId && entry.maker_id !== makerId) return false;
+      if (inseam && findInseam(entry) !== inseam) return false;
+    }
     if (!words.length) return true;
     const fields = isShop
       ? [entry.location, entry.focus, entry.armani, entry.channel, kinds[entry.kind]]
@@ -218,6 +225,7 @@ function Directory({ shops, finds }: ShopDirectory) {
             className="h-4 w-4 accent-luxury-900" />
           {showTailors ? 'Priority Italian houses only' : showFinds ? 'Hide sold and ended' : 'Browsable stock only'}
         </label>
+        {source && <span className="font-medium">{source.name}</span>}
         <Link to={base} className={linkStyle}>Clear filters</Link>
         <span role="status" className="ml-auto">{results.length} of {all.length} {showTailors ? 'entries' : showFinds ? 'finds' : 'sources'}</span>
       </div>

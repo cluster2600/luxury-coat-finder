@@ -210,10 +210,10 @@ productsRoute.get('/:id/similar', async (c) => {
     if (nearest.length > 0) {
       const rows = await c.env.DB.prepare(`
         SELECT * FROM products
-        WHERE id IN (${nearest.map(() => '?').join(',')})
+        WHERE garment = ? AND id IN (${nearest.map(() => '?').join(',')})
           AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1)
           AND (gender IS NULL OR gender <> 'women') AND (garment = 'suit' OR cut IS NULL OR cut <> 'short')
-      `).bind(...nearest).all<ProductData>();
+      `).bind(product.garment, ...nearest).all<ProductData>();
       const byId = new Map(rows.results.map(r => [(r as any).id as string, r]));
       const ordered = nearest.map(other => byId.get(other)).filter((r): r is ProductData => Boolean(r)).slice(0, limit);
       if (ordered.length > 0) return c.json({ data: ordered.map(formatProductResponse), error: null });

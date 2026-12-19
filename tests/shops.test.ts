@@ -1,9 +1,38 @@
 import { expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom/server';
+import { load } from 'cheerio';
+import { Directory } from '../frontend/src/pages/Shops';
 import { openLocal } from '../scripts/local/db.mjs';
 import { priorityNames, tailors } from '../src/tailors';
 import { shopsRoute } from '../src/worker/routes/shops';
 import { inseamGroup } from '../frontend/src/utils/inseam';
 import type { ShopDirectory } from '../frontend/src/types';
+
+it('opens exactly the finds counted on shop and tailor cards, even when other notes mention their names', async () => {
+  const env = openLocal(':memory:');
+  try {
+    const directory: ShopDirectory = (await (await shopsRoute.request('/', {}, env)).json()).data;
+    const page = (location: string) => load(renderToStaticMarkup(
+      createElement(StaticRouter, { location }, createElement(Directory, directory)),
+    ));
+    for (const source of ['Giorgio Armani Switzerland', 'Vinted Italia', 'Kiton']) {
+      const shop = directory.shops.find(s => s.name === source);
+      const maker = tailors.find(t => t.name === source);
+      const expected = directory.finds.filter(f => shop ? f.shop_id === shop.id : f.maker_id === maker!.id);
+      expect(expected.length).toBeGreaterThan(0);
+      const $ = page(shop ? '/shops' : '/shops?view=tailors');
+      const link = $('li').filter((_, li) => $(li).find('h2').text().trim() === source)
+        .find('a').filter((_, a) => /finds?$/.test($(a).text()));
+      expect(link.text()).toMatch(new RegExp('^' + expected.length + ' '));
+      const results = page(link.attr('href')!);
+      expect(results('li h2 a').map((_, a) => results(a).attr('href')).get()).toEqual(expected.map(f => f.url));
+    }
+  } finally {
+    env.db.close();
+  }
+});
 
 it('uses only the finished inside leg for the 33 inch filter', () => {
   expect(inseamGroup('— / 83.82 / —')).toBe('33');

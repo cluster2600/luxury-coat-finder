@@ -408,7 +408,7 @@ export async function runMaintenance(
   }
   summary.queuedEmbeds = ids.length;
 
-  // 5f. Merge the same coat listed twice onto one visible listing. Embed-time
+  // 5f. Merge the same garment listed twice onto one visible listing. Embed-time
   // detection only compares listings as they are (re)embedded, so pairs where
   // both sides were embedded long ago are never compared — sweep the recent
   // embedded listings against their vector neighbours, then a deterministic
@@ -434,7 +434,7 @@ export async function runMaintenance(
   const dupCandidates = await env.DB.prepare(`
     SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND embedded_at IS NOT NULL
-      AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
+      AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
     ORDER BY embedded_at DESC LIMIT 20
   `).all<DupRow>();
   for (const row of env.LOCAL_MODE ? [] : dupCandidates.results) {
@@ -468,7 +468,7 @@ export async function runMaintenance(
     SELECT id, platform_id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
       AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
-      AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
+      AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
     ORDER BY last_seen_at DESC LIMIT 800
   `).all<DupRow>();
   const buckets = new Map<string, DupRow[]>();
