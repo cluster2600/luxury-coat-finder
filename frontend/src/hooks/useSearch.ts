@@ -4,6 +4,7 @@ import { api, buildSearchUrl } from '../utils/api';
 
 export const DEFAULT_FILTERS: SearchFilters = {
   q: '',
+  maker: '',
   materials: ['cashmere', 'alpaca', 'camel_hair', 'vicuna', 'yak', 'guanaco', 'qiviut', 'llama', 'mohair'],
   excludedColors: ['black'],
   targetSizeEu: '52',
@@ -25,6 +26,12 @@ export const DEFAULT_FILTERS: SearchFilters = {
   limit: 24,
 };
 
+export function garmentDefaults(garment: string = 'coat') {
+  return garment === 'coat'
+    ? { materials: DEFAULT_FILTERS.materials, minLengthCm: 120, excludedColors: ['black'] }
+    : { materials: [], minLengthCm: 0, excludedColors: [] };
+}
+
 export function useSearch(initialFilters?: Partial<SearchFilters>) {
   const [filters, setFilters] = useState<SearchFilters>({
     ...DEFAULT_FILTERS,
@@ -39,9 +46,14 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
   // Filters are supplied by the page (parsed from the URL). Do not re-parse the
   // URL here: doing so used to overwrite valid defaults with empty arrays.
 
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
+
   const search = useCallback(async (newFilters?: Partial<SearchFilters>, append = false) => {
     const searchFilters: SearchFilters = {
       ...filters,
+      ...(newFilters?.garment && newFilters.garment !== filters.garment
+        ? { ...garmentDefaults(newFilters.garment), sizeLength: '', styles: filters.styles.filter(s => !['complete_set', 'measured_52'].includes(s)) }
+        : {}),
       ...(newFilters || {}),
       page: 1,
     };
@@ -50,13 +62,15 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
-    abortControllerRef.current = new AbortController();
+    const { signal } = abortControllerRef.current = new AbortController();
+    setFilters(searchFilters);
 
     setIsLoading(true);
     setError(null);
 
     try {
-      const response = await api.searchProducts(searchFilters);
+      const response = await api.searchProducts(searchFilters, signal);
+      if (signal.aborted) return;
       
       if (response.error) {
         throw new Error(response.error);
@@ -72,20 +86,19 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
           queryTimeMs: response.data.queryTimeMs ?? 0,
         };
 
-        setFilters(searchFilters);
         setResults(nextResults);
         setHasSearched(true);
         
         // Keep the URL shareable without adding history entries.
         const newUrl = buildSearchUrl(searchFilters);
-        window.history.replaceState({}, '', newUrl);
+        window.history.replaceState(window.history.state, '', newUrl);
       }
     } catch (err) {
-      if (err instanceof Error && err.name !== 'AbortError') {
+      if (!signal.aborted && err instanceof Error && err.name !== 'AbortError') {
         setError(err.message);
       }
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
   }, [filters]);
 
@@ -93,10 +106,12 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     if (!results || isLoading || results.page >= results.totalPages) return;
     
     const nextPage = results.page + 1;
+    const { signal } = abortControllerRef.current = new AbortController();
     setIsLoading(true);
     
     try {
-      const response = await api.searchProducts({ ...filters, page: nextPage });
+      const response = await api.searchProducts({ ...filters, page: nextPage }, signal);
+      if (signal.aborted) return;
       
       if (response.error) throw new Error(response.error);
       if (response.data) {
@@ -110,9 +125,9 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
         } : prev);
       }
     } catch (err) {
-      if (err instanceof Error) setError(err.message);
+      if (!signal.aborted && err instanceof Error) setError(err.message);
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
   }, [filters, results, isLoading]);
 
@@ -170,10 +185,12 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
   }, []);
 
   const clearFilters = useCallback(() => {
+    abortControllerRef.current?.abort();
+    setIsLoading(false);
     setFilters(DEFAULT_FILTERS);
     setResults(null);
     setHasSearched(false);
-    window.history.replaceState({}, '', '/search');
+    window.history.replaceState(window.history.state, '', '/search');
   }, []);
 
   const hasActiveFilters = 
@@ -185,6 +202,7 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     (filters.preferredBrands?.length ?? 0) > 0 ||
     (filters.preferredConditions?.length ?? 0) > 0 ||
     filters.shipsToCountry !== null ||
+    Boolean(filters.maker) ||
     filters.strict ||
     (filters.platforms?.length ?? 0) > 0 ||
     filters.garment !== DEFAULT_FILTERS.garment ||

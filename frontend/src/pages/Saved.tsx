@@ -29,10 +29,10 @@ export const Saved = () => {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
-      <h1 className="mb-2 font-serif text-3xl font-bold text-luxury-900">Saved coats</h1>
-      <p className="mb-8 text-luxury-500">Coats you're watching. You get an alert when one drops in price or sells.</p>
+      <h1 className="mb-2 font-serif text-3xl font-bold text-luxury-900">Saved items</h1>
+      <p className="mb-8 text-luxury-500">Watch coats and suits for price drops and changes in availability.</p>
 
-      {owner.authenticated === false && <SignedOutNotice what="Saved coats" />}
+      {owner.authenticated === false && <SignedOutNotice what="Saved items" />}
 
       {owner.authenticated === null && (
         <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-luxury-400" /></div>
@@ -68,11 +68,12 @@ export const Saved = () => {
                         {product.savedAt && ` · saved ${formatRelativeTime(product.savedAt)}`}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
+                        {!product.isSold && product.isActive === false && <Badge variant="warning" size="sm">Availability unconfirmed</Badge>}
                         {product.isSold && <Badge variant="danger" size="sm">sold</Badge>}
                         {getMaterialLabels(product).slice(0, 2).map(label => (
                           <Badge key={label} variant="material" size="sm">{label}</Badge>
                         ))}
-                        {product.sizeEu && <Badge size="sm">EU {product.sizeEu}</Badge>}
+                        {product.sizeEu && <Badge size="sm">EU {product.sizeEu}{product.sizeLength ?? ''}</Badge>}
                         {product.lengthCm && <Badge size="sm">{product.lengthCm} cm</Badge>}
                         <ConfirmationBadges product={product} />
                       </div>

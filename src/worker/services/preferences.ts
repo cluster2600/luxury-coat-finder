@@ -11,6 +11,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   maxPriceCents: null,
   preferredBrands: [],
   preferredConditions: [],
+  suitAlert: 'long',
+  suitDouble: false,
   notificationsEnabled: true,
 };
 
@@ -37,6 +39,8 @@ export async function getPreferences(env: Pick<Env, 'DB'>): Promise<Preferences>
     maxPriceCents: row.max_price_cents ?? null,
     preferredBrands: parseList(row.preferred_brands, []),
     preferredConditions: parseList(row.preferred_conditions, []),
+    suitAlert: row.suit_alert ?? 'long',
+    suitDouble: Boolean(row.suit_double),
     notificationsEnabled: row.notifications_enabled !== 0,
   };
 }
@@ -45,8 +49,8 @@ export async function savePreferences(env: Pick<Env, 'DB'>, prefs: Preferences):
   const now = new Date().toISOString();
   await env.DB.prepare(`
     INSERT INTO user_preferences (id, user_id, target_materials, excluded_colors, target_size_eu, min_length_cm,
-      max_price_cents, preferred_brands, preferred_conditions, notifications_enabled, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      max_price_cents, preferred_brands, preferred_conditions, notifications_enabled, suit_alert, suit_double, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       target_materials = excluded.target_materials,
       excluded_colors = excluded.excluded_colors,
@@ -56,6 +60,8 @@ export async function savePreferences(env: Pick<Env, 'DB'>, prefs: Preferences):
       preferred_brands = excluded.preferred_brands,
       preferred_conditions = excluded.preferred_conditions,
       notifications_enabled = excluded.notifications_enabled,
+      suit_alert = excluded.suit_alert,
+      suit_double = excluded.suit_double,
       updated_at = excluded.updated_at
   `).bind(
     crypto.randomUUID(),
@@ -68,6 +74,8 @@ export async function savePreferences(env: Pick<Env, 'DB'>, prefs: Preferences):
     JSON.stringify(prefs.preferredBrands),
     JSON.stringify(prefs.preferredConditions),
     prefs.notificationsEnabled ? 1 : 0,
+    prefs.suitAlert ?? 'long',
+    prefs.suitDouble ? 1 : 0,
     now,
     now,
   ).run();

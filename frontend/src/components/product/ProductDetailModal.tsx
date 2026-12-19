@@ -29,6 +29,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
   // Text transcribed from the listing photos. The joined transcription
   // repeats the dedicated fields, so only its extra pieces are listed apart.
   const labelFacts = product.labelFacts;
+  const date = product.armaniDate;
   const labelFieldValues = [labelFacts?.composition_text, labelFacts?.size_text, labelFacts?.brand_text, labelFacts?.line_text, labelFacts?.origin_text, labelFacts?.model_text].filter(Boolean) as string[];
   const labelTextLines = (labelFacts?.text || '')
     .split(' | ')
@@ -163,6 +164,46 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
               {source && <p className="mt-1 text-sm text-luxury-500">Listed at {source} on {platformName}</p>}
             </div>
 
+            {product.comparableCents && (
+              <p className="mb-5 text-sm text-luxury-700">
+                Median asking price: CHF {(product.comparableCents / 100).toFixed(2)} across {product.comparableCount} other active listings
+                of this brand, line, garment, condition and gender. This is an asking-price comparison, not a sale valuation.
+              </p>
+            )}
+            {product.garment === 'suit' && (
+              <p className="mb-3 text-sm text-luxury-700">
+                {product.suitSet === 'complete' ? 'Matching trousers stated in listing.' : product.suitSet === 'jacket' ? 'Jacket only.' : product.suitSet === 'trousers' ? 'Trousers only.' : 'Matching trousers unconfirmed.'}
+                {product.closure && (
+                  <> {product.closure === 'double' ? 'Double-breasted' : 'Single-breasted'}
+                    {product.styleSource === 'photo' ? ' (photo estimate).' : product.styleSource === 'text' ? ' (listing text).' : '.'}</>
+                )}
+                {product.sizeEu === '52' && (!product.sizeLength || product.sizeLength === 'R') && (product.lengthCm ?? 0) >= 79
+                  ? ' Measured alternative; Long not confirmed.' : ''}
+              </p>
+            )}
+            {date && (
+              <section className="mb-6 space-y-2 rounded-lg bg-luxury-50 p-4 text-sm text-luxury-700">
+                <h3 className="font-medium text-luxury-950">Armani dating · {date.from ? (date.to ? `${date.from}–${date.to}` : `${date.from} or later`) : 'Unknown'}</h3>
+                <p>Confidence: {date.confidence}. {date.reissue ? 'Possible re-edition.' : 'Original production unconfirmed.'}</p>
+                {date.claimed && <p>Seller’s date: {date.claimed}</p>}
+                {date.bounds.length > 0 && <p>Dating clues{date.photos.length ? ` · photo ${date.photos.join(', ')}` : ''}: {date.bounds.join(' · ')}</p>}
+                {date.cues.length > 0 && <p>Compatible features (including seller claims): {date.cues.join(' · ')}</p>}
+                {date.conflicts.map(reason => <p key={reason} className="text-amber-900">{reason}</p>)}
+                {date.candidate && <p>1980–85 candidate. Check the manufacturer and size tags before relying on this match.</p>}
+              </section>
+            )}
+            {product.reviewReason && <p className="mb-3 text-sm text-amber-900">Review: {product.reviewReason}</p>}
+            {product.visualLeads?.map(({ photo, lead }) => (
+              <p key={photo} className="mb-2 text-xs text-luxury-600">Photo {photo} · visual suggestion: {lead}</p>
+            ))}
+            {product.isActive === false && <p className="mb-3 text-sm text-amber-900">
+              {product.isSold ? 'No longer available.' : 'This listing has gone stale. Availability unconfirmed.'}
+            </p>}
+            {product.seller && <p className="mb-3 text-xs text-luxury-600">
+              {product.seller.source === 'inventory' ? 'Dealer inventory' : product.seller.source === 'detail' || product.seller.source === 'unverified' ? 'Listing details' : product.seller.source === 'legacy' ? 'Earlier listing' : 'Search card'} · {product.listingChecked && product.enrichedAt
+                ? 'Checked ' + new Date(product.enrichedAt).toLocaleDateString() : 'Stock unverified'} · Seller: {product.seller.brand || 'No brand stated'} · {product.seller.raw_size ||
+                (product.seller.size_eu ? `EU ${product.seller.size_eu}${product.seller.size_length ?? ''}` : 'No size stated')}
+            </p>}
             {materialLabels.length > 0 && (
               <div className="mb-6">
                 <h3 className="mb-3 text-sm font-medium text-luxury-700">Composition</h3>
@@ -179,6 +220,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                 <h3 className="mb-1 text-sm font-medium text-luxury-700">Text read from photos</h3>
                 <p className="mb-3 text-xs text-luxury-500">Transcribed from the listing photos — sewn-in labels first, then any other legible text.</p>
                 <div className="space-y-2 text-sm text-luxury-700">
+                  {labelFacts?.photos?.map(n => <button type="button" className="mr-3 underline" key={n} onClick={() => setPhotoIndex(n - 1)}>Photo {n}</button>)}
                   {labelFacts?.brand_text && <p><span className="font-medium text-luxury-900">Brand label:</span> {labelFacts.brand_text}</p>}
                   {labelFacts?.line_text && <p><span className="font-medium text-luxury-900">Line label:</span> {labelFacts.line_text}</p>}
                   {labelFacts?.origin_text && <p><span className="font-medium text-luxury-900">Origin label:</span> {labelFacts.origin_text}</p>}
@@ -187,11 +229,14 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                   {labelFacts?.size_text && <p><span className="font-medium text-luxury-900">Size label:</span> {labelFacts.size_text}</p>}
                   {(product.labelCorrections ?? []).map((correction, i) => (
                     <p key={i}>
-                      <span className="font-medium text-red-700">Mislabeled {CORRECTION_FIELD_LABELS[correction.field] ?? correction.field}:</span>{' '}
+                      <span className="font-medium text-luxury-900">Photo correction · {CORRECTION_FIELD_LABELS[correction.field] ?? correction.field}:</span>{' '}
                       {formatCorrectionValue(correction.from)} → {formatCorrectionValue(correction.to)}
+                      {correction.photos?.map(n => <button type="button" key={n} onClick={() => setPhotoIndex(n - 1)} className="ml-2 underline">Photo {n}</button>)}
                     </p>
                   ))}
-                  {labelTextLines.map((line, i) => (
+                  {labelFacts?.readings?.length ? labelFacts.readings.map(({ photo, text, reviewed }, i) => (
+                    <p key={i} className="break-words">Photo {photo}{reviewed ? ' · reviewed' : ''}: {text}</p>
+                  )) : labelTextLines.map((line, i) => (
                     <p key={i} className="break-words">{line}</p>
                   ))}
                 </div>
@@ -202,12 +247,13 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
               <Spec label="Size" value={product.sizeEu ? `EU ${product.sizeEu}${product.sizeLength ?? ''}` : 'Unknown'} />
               <Spec label="Length" value={product.lengthCm ? `${product.lengthCm} cm` : 'Unknown'} />
               {product.chestCm ? <Spec label="Chest" value={`${product.chestCm} cm`} /> : null}
+              {product.workingCuffs !== null && product.workingCuffs !== undefined ? <Spec label="Cuffs" value={product.workingCuffs ? 'Working (surgeon’s)' : 'Faux'} /> : null}
               {product.colorPrimary ? <Spec label="Colour" value={product.colorPrimary} /> : null}
               {product.condition ? <Spec label="Condition" value={product.condition} /> : null}
             </div>
             <div className="mb-6 flex flex-wrap gap-2">
               <ConfirmationBadges product={product} size="md" />
-              {product.isCoat === false && <Badge variant="danger">may not be a coat</Badge>}
+              {product.garment !== 'suit' && product.isCoat === false && <Badge variant="danger">may not be a coat</Badge>}
             </div>
 
             {history.length > 1 && (
@@ -245,7 +291,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
                 </Button>
               ) : (
                 <a href={signInUrl()} className="self-center text-sm text-luxury-500 underline-offset-2 hover:underline">
-                  Sign in to save coats
+                  Sign in to save items
                 </a>
               )}
             </div>
@@ -265,6 +311,7 @@ export const ProductDetailModal = ({ product, onClose }: Props) => {
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
   materials: 'composition',
   size_eu: 'size',
+  size_length: 'tailoring length',
   brand: 'brand',
   gender: 'gender',
   vicuna_hidden: 'vicuña',

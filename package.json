@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "local": "node scripts/local.mjs",
+    "local:models": "node scripts/local/models.mjs",
+    "local:schedule": "node scripts/local/schedule.mjs",
     "dev": "vite",
     "dev:worker": "wrangler dev",
     "build": "npm run build:frontend && npm run build:worker",
@@ -33,6 +36,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
     "autoprefixer": "^10.4.0",
+    "esbuild": "^0.21.5",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.0",
     "typescript": "^5.5.0",

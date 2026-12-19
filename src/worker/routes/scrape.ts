@@ -247,7 +247,7 @@ scrapeRoute.post('/visual-check/:id', async (c) => {
 scrapeRoute.post('/maintenance', async (c) => {
   const requested = Number.parseInt(c.req.query('backfill') ?? '', 10);
   const summary = await runMaintenance(c.env, {
-    backfillLimit: Number.isNaN(requested) ? 60 : Math.min(Math.max(requested, 0), 300),
+    backfillLimit: Number.isNaN(requested) ? 20 : Math.min(Math.max(requested, 0), 300),
   });
   return c.json({ data: summary, error: null });
 });

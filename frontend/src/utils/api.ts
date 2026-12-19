@@ -2,6 +2,7 @@ import type {
   Product,
   SearchFilters,
   SearchResult,
+  ShopDirectory,
   Platform,
   ScrapeJob,
   UserPreferences,
@@ -88,7 +89,7 @@ class ApiClient {
   }
 
   // Products -----------------------------------------------------------------
-  async searchProducts(filters: SearchFilters): Promise<ApiResult<SearchResult>> {
+  async searchProducts(filters: SearchFilters, signal?: AbortSignal): Promise<ApiResult<SearchResult>> {
     const params = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
       if (value === undefined || value === null || value === '') return;
@@ -98,11 +99,12 @@ class ApiClient {
       }
       if (Array.isArray(value)) {
         if (value.length > 0) params.set(key, value.join(','));
+        else if (key === 'excludedColors') params.set(key, 'none');
       } else {
         params.set(key, String(value));
       }
     });
-    return this.request<SearchResult>(`/products/search?${params.toString()}`);
+    return this.request<SearchResult>(`/products/search?${params.toString()}`, { signal });
   }
 
   getProduct(id: string) {
@@ -121,6 +123,10 @@ class ApiClient {
 
   getFacets() {
     return this.request<Facets>('/products/facets');
+  }
+
+  getShopDirectory(signal?: AbortSignal) {
+    return this.request<ShopDirectory>('/shops?v=28', { signal });
   }
 
   // Platforms ----------------------------------------------------------------
@@ -153,7 +159,7 @@ class ApiClient {
 
   // Owner (/api/me) ------------------------------------------------------------
   getMe() {
-    return this.request<{ authenticated: boolean }>('/me');
+    return this.request<{ authenticated: boolean; local?: boolean }>('/me');
   }
 
   getPreferences() {
@@ -222,8 +228,11 @@ export const api = new ApiClient();
 export function buildSearchUrl(filters: SearchFilters): string {
   const params = new URLSearchParams();
   if (filters.q) params.set('q', filters.q);
-  if (filters.materials.length > 0) params.set('materials', filters.materials.join(','));
-  if (filters.excludedColors.length > 0) params.set('excludedColors', filters.excludedColors.join(','));
+  if (filters.maker) params.set('maker', filters.maker);
+  params.set('materials', filters.materials.join(','));
+  if (filters.garment) params.set('garment', filters.garment);
+  if (filters.sizeLength) params.set('sizeLength', filters.sizeLength);
+  params.set('excludedColors', filters.excludedColors.join(','));
   params.set('sizeEu', filters.targetSizeEu || 'any');
   if (filters.minLengthCm || filters.minLengthCm === 0) params.set('minLength', String(filters.minLengthCm));
   if (filters.maxPriceCents) params.set('maxPrice', String(filters.maxPriceCents / 100));

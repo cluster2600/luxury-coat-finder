@@ -1,10 +1,11 @@
 import type { Env } from '../types';
-import { classifyCoat, detectFur, isFabric, isBookTitle, cutFromLength, detectCut, detectGender, detectColor, extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, TARGET_MATERIALS, normaliseBrand, parseExplicitEuSize, parseExplicitLength } from '../utils/parse';
+import { classifySuit, classifyCoat, isFabric, isBookTitle, cutFromLength, detectCut, detectGender, isWomenOnlyBrand, TARGET_MATERIALS, normaliseBrand } from '../utils/parse';
 import { getRatesToChf } from '../utils/fx';
-import { scoreHiddenGem } from '../utils/gem';
-import { enqueueEnrich } from './scraper';
+import { reconcileLabel, type LabelFacts, type LabelRow } from './labels';
+import { enqueueEnrich, updateEvidence } from './scraper';
 import { OWNER_ID } from './preferences';
-import { styleFromText } from './style';
+import { refreshMarket } from './market';
+import { evaluateBatchAlerts } from './alerts';
 import { isDuplicatePair, pickDuplicateKeeper, similarToScored, titleSimilarity, type DuplicateKeeperRow } from './semantic';
 
 /** Listings not seen in a search for this long are treated as gone. */
@@ -44,6 +45,11 @@ export interface MaintenanceSummary {
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
 /** Any target fibre (cashmere, mohair, …) — used to prioritise queues. */
 const TARGET_FIBRE_ANY = `(${TARGET_MATERIALS.map(key => `material_${key}_pct <> 0`).join(' OR ')})`;
+// Rank by seller evidence only; this is a queue priority, never a brand correction.
+const ARMANI_FRONT = `(garment='suit' AND closure IS NULL
+  AND coalesce(suit_set,'unknown') NOT IN ('jacket','trousers')
+  AND (lower(' ' || coalesce(brand,'') || ' ' || title || ' ' || coalesce(description,'') || ' ') GLOB '*[^a-z]mani[^a-z]*'
+       OR brand LIKE '%armani%' OR title LIKE '%armani%' OR description LIKE '%armani%'))`;
 const NO_TARGET_FIBRE = `(${TARGET_MATERIALS.map(key => `material_${key}_pct = 0`).join(' AND ')})`;
 
 /**
@@ -56,7 +62,9 @@ export async function runMaintenance(
   env: Env,
   options: { reclassifyLimit?: number; backfillLimit?: number; recheckLimit?: number; visualLimit?: number; photoLimit?: number; embedLimit?: number; lengthLimit?: number; labelLimit?: number; styleLimit?: number } = {},
 ): Promise<MaintenanceSummary> {
-  const { reclassifyLimit = 1000, backfillLimit = 60, recheckLimit = 40, visualLimit = 60, photoLimit = 150, embedLimit = 600, lengthLimit = 150, labelLimit = 200, styleLimit = 300 } = options;
+  const { reclassifyLimit = 450, backfillLimit = 20, recheckLimit = 12, visualLimit = 5, photoLimit = 15, embedLimit = 40, lengthLimit = 0, labelLimit = 15, styleLimit = 10 } =
+    env.LOCAL_MODE ? { ...options, recheckLimit: 0, backfillLimit: 0, visualLimit: 0, photoLimit: 0,
+      embedLimit: 0, lengthLimit: 0, labelLimit: 0, styleLimit: 0 } : options;
   const summary: MaintenanceSummary = { staleJobs: 0, repriced: 0, reclassified: 0, genderCutFilled: 0, expired: 0, queuedRechecks: 0, queuedBackfill: 0, queuedVisual: 0, queuedPhotos: 0, queuedEmbeds: 0, queuedLength: 0, queuedLabels: 0, hiddenGemScored: 0, womenBrandFixed: 0, styleFromText: 0, queuedStyle: 0, fabrics: 0, books: 0, classifiedNulls: 0, duplicatesMerged: 0, furFromText: 0 };
   const now = new Date().toISOString();
 
@@ -73,46 +81,48 @@ export async function runMaintenance(
     .all<{ currency: string | null }>();
   const repriceStatements = currencies.results
     .filter(row => row.currency && rates[row.currency.toUpperCase()])
-    .map(row => env.DB.prepare('UPDATE products SET price_chf_cents = CAST(ROUND(price_current_cents * ?) AS INTEGER) WHERE price_currency = ? AND price_current_cents IS NOT NULL')
-      .bind(rates[row.currency!.toUpperCase()], row.currency));
+    .map(row => env.DB.prepare('UPDATE products SET price_chf_cents = CAST(ROUND(price_current_cents * ?) AS INTEGER) WHERE price_currency = ? AND is_active = 1 AND price_current_cents IS NOT NULL AND price_chf_cents IS NOT CAST(ROUND(price_current_cents * ?) AS INTEGER)')
+      .bind(rates[row.currency!.toUpperCase()], row.currency, rates[row.currency!.toUpperCase()]));
   if (repriceStatements.length) {
     const results = await env.DB.batch(repriceStatements);
     summary.repriced = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
   }
 
-  // 3. Re-parse listings that were never enriched (fixes rows saved by older parsers)
-  const unenriched = await env.DB.prepare('SELECT id, title, brand, description, size_eu, length_cm FROM products WHERE enriched_at IS NULL LIMIT ?')
-    .bind(reclassifyLimit)
-    .all<{ id: string; title: string; brand: string | null; description: string | null; size_eu: string | null; length_cm: number | null }>();
-  const statements = unenriched.results.map(row => {
-    const text = `${row.title} ${row.description || ''}`;
-    const materials = extractMaterials(text);
-    const colour = detectColor(text);
-    const coat = classifyCoat(row.title);
-    const values: Record<string, unknown> = {
-      brand: normaliseBrand(row.brand),
-      color_primary: colour.primary,
-      color_hex: colour.hex,
-      is_black: colour.isBlack ? 1 : 0,
-      color_score: colour.isBlack ? 0 : 1,
-      is_coat: coat === null ? null : coat ? 1 : 0,
-      // Older parsers read sizes from bare numbers; keep only explicit ones.
-      size_eu: parseExplicitEuSize(row.title) ?? (row.size_eu && /^\d{2}(-\d{2})?$/.test(row.size_eu) ? row.size_eu : null),
-      // Card descriptions (ricardo, tutti) often state the length.
-      length_cm: parseExplicitLength(text) ?? row.length_cm,
-    };
-    for (const key of MATERIAL_KEYS) values[`material_${key}_pct`] = materials[key] ?? 0;
-    const keys = Object.keys(values);
-    return env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
+  // Backfill once per listing. Seller claims and successful photo readings are
+  // independent inputs, including for rows created before the evidence migration.
+  const legacy = await env.DB.prepare(`SELECT * FROM products WHERE is_active = 1 AND is_sold = 0
+    AND (seller_facts IS NULL OR json_extract(seller_facts, '$.source') IS NULL OR suit_set IS NULL OR (hidden_gem_score IS NULL AND label_facts IS NOT NULL AND label_status IS NULL))
+    ORDER BY garment = 'suit' DESC, (title LIKE '%armani%' OR brand LIKE '%armani%') DESC, last_seen_at DESC LIMIT ?`).bind(reclassifyLimit).all<LabelRow>();
+  const statements = legacy.results.map(row => {
+    const text = [row.title, row.description].join(' ');
+    const suit = classifySuit(row.title) === true && classifyCoat(row.title) !== true && !isFabric(row.title);
+    const values: Record<string, unknown> = {};
+    if (row.garment === 'suit' && !suit && classifySuit(text) !== true) {
+      values.garment = 'coat';
+      values.is_coat = 0;
+    } else if (suit || row.garment === 'suit') {
+      values.garment = 'suit';
+      values.is_coat = 0;
+    }
+    updateEvidence(row, values);
+    if (values.fur_collar || values.fur_lining) summary.furFromText++;
+    if (values.closure || values.belted != null || values.working_cuffs != null) summary.styleFromText++;
+    if (row.label_facts) {
+      const facts = JSON.parse(String(row.label_facts)) as LabelFacts;
+      if (facts.photos?.length) {
+        const result = reconcileLabel({ ...row, ...values } as LabelRow, facts);
+        Object.assign(values, result.updates, { label_checked_at: row.label_checked_at ?? now });
+        summary.hiddenGemScored++;
+      } else {
+        // The old pipeline could stamp an outage as a finished read.
+        Object.assign(values, { label_facts: null, label_checked_at: null, label_status: null });
+      }
+    }
+    return env.DB.prepare(`UPDATE products SET ${Object.keys(values).map(k => k + ' = ?').join(', ')} WHERE id = ?`)
       .bind(...Object.values(values), row.id);
   });
-  for (let i = 0; i < statements.length; i += 100) {
-    await env.DB.batch(statements.slice(i, i + 100));
-  }
+  for (let i = 0; i < statements.length; i += 75) await env.DB.batch(statements.slice(i, i + 75));
   summary.reclassified = statements.length;
-
-  // 3b. Gender and cut for any listing still missing them (fills gaps only;
-  //     never overrides what a detail page established).
   const missing = await env.DB.prepare('SELECT id, title, url, brand, length_cm, gender, cut FROM products WHERE gender IS NULL OR cut IS NULL LIMIT ?')
     .bind(reclassifyLimit)
     .all<{ id: string; title: string; url: string; brand: string | null; length_cm: number | null; gender: string | null; cut: string | null }>();
@@ -127,35 +137,43 @@ export async function runMaintenance(
   }
   summary.genderCutFilled = fillStatements.length;
 
-  // 4. Expire listings no longer showing up (saved coats are re-checked instead)
+  // 4. Saved items remain in the library and eligible for rechecks. Stale
+  // pages must not be advertised as live inventory or price comparables.
   const cutoff = isoAgo(EXPIRE_AFTER_DAYS * 86400_000);
   const expired = await env.DB.prepare(`
     UPDATE products SET is_active = 0
     WHERE is_active = 1 AND last_seen_at < ? AND (enriched_at IS NULL OR enriched_at < ?)
-      AND id NOT IN (SELECT product_id FROM saved_products WHERE user_id = ?)
-  `).bind(cutoff, cutoff, OWNER_ID).run();
+  `).bind(cutoff, cutoff).run();
   summary.expired = expired.meta.changes ?? 0;
+  await evaluateBatchAlerts(env, legacy.results
+    .filter(row => row.garment === 'suit' || classifySuit(row.title))
+    .map(row => ({ id: row.id, previousPriceChfCents: null, wasSold: false })));
 
   // 5a. Saved coats: re-read daily for price drops and sold status
   const saved = await env.DB.prepare(`
     SELECT p.id FROM saved_products s JOIN products p ON p.id = s.product_id
     WHERE s.user_id = ? AND p.is_sold = 0 AND (p.enriched_at IS NULL OR p.enriched_at < ?)
+    ORDER BY p.enrich_queued_at, p.enriched_at
     LIMIT ?
   `).bind(OWNER_ID, isoAgo(20 * 3600_000), recheckLimit).all<{ id: string }>();
-  await enqueueEnrich(env, null, saved.results.map(row => row.id));
-  summary.queuedRechecks = saved.results.length;
 
   // 5b. Backfill: candidates never read, target fibres first
   const backfill = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE enriched_at IS NULL AND is_active = 1 AND is_sold = 0 AND (is_black = 0 OR garment = 'suit') AND (is_coat IS NULL OR is_coat = 1)
-      AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-    ORDER BY ${TARGET_FIBRE_ANY} DESC,
-             last_seen_at DESC
+    WHERE (enriched_at IS NULL OR (platform_id = 'vinted' AND enriched_at < ?)
+      OR (garment = 'suit' AND json_extract(seller_facts, '$.source') = 'legacy'))
+      AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND (gender IS NULL OR gender <> 'women')
+      AND (enrich_queued_at IS NULL OR enrich_queued_at < ?)
+      AND (garment = 'suit' OR (is_black = 0 AND (is_coat IS NULL OR is_coat = 1) AND (cut IS NULL OR cut <> 'short')))
+      AND NOT EXISTS (SELECT 1 FROM saved_products s WHERE s.product_id = products.id)
+    ORDER BY (garment = 'suit' AND size_eu = '52' AND size_length = 'L') DESC,
+             enrich_queued_at IS NULL DESC, ${ARMANI_FRONT} DESC, garment = 'suit' DESC, size_eu = '52' DESC,
+             size_length = 'L' DESC, ${TARGET_FIBRE_ANY} DESC, enrich_queued_at, last_seen_at DESC
     LIMIT ?
-  `).bind(backfillLimit).all<{ id: string }>();
-  await enqueueEnrich(env, null, backfill.results.map(row => row.id));
-  summary.queuedBackfill = backfill.results.length;
+  `).bind(isoAgo(7 * 86400_000), isoAgo(20 * 3600_000), backfillLimit).all<{ id: string }>();
+  const queued = new Set(await enqueueEnrich(env, null, [...saved.results, ...backfill.results].map(row => row.id)));
+  summary.queuedRechecks = saved.results.filter(row => queued.has(row.id)).length;
+  summary.queuedBackfill = backfill.results.filter(row => queued.has(row.id)).length;
 
   // 5c. Photo checks for candidates read before photo checks existed (no page read needed)
   const visual = await env.DB.prepare(`
@@ -262,40 +280,19 @@ export async function runMaintenance(
   }
   summary.classifiedNulls = classified.length;
 
-  // 4d. Fur on the collar or inside, from the listing text (photos fill the rest).
-  const furRows = await env.DB.prepare(`
-    SELECT id, title, description FROM products
-    WHERE is_active = 1 AND is_sold = 0 AND fur_collar IS NULL AND fur_lining IS NULL
-  `).all<{ id: string; title: string; description: string | null }>();
-  const furUpdates = furRows.results
-    .map(row => ({ id: row.id, fur: detectFur(`${row.title} ${row.description || ''}`) }))
-    .filter(row => row.fur.collar || row.fur.lining);
-  for (let i = 0; i < furUpdates.length; i += 50) {
-    await env.DB.batch(furUpdates.slice(i, i + 50).map(({ id, fur }) =>
-      env.DB.prepare('UPDATE products SET fur_collar = ?, fur_lining = ?, fur_kind = ? WHERE id = ?')
-        .bind(fur.collar ? 1 : null, fur.lining ? 1 : null, fur.kind, id)));
-  }
-  summary.furFromText = furUpdates.length;
-
-  // 5c''''. Coat style from the text (cheap, all live rows), then from the photos
-  // for candidates whose text doesn't give the closure.
-  const styleRows = await env.DB.prepare(`
-    SELECT id, title, description, closure, belted FROM products
-    WHERE is_active = 1 AND is_sold = 0 AND (closure IS NULL OR belted IS NULL)
-  `).all<{ id: string; title: string; description: string | null; closure: string | null; belted: number | null }>();
-  const styleUpdates = styleFromText(styleRows.results);
-  for (let i = 0; i < styleUpdates.length; i += 50) {
-    await env.DB.batch(styleUpdates.slice(i, i + 50).map(u =>
-      env.DB.prepare(`UPDATE products SET closure = ?, belted = ?, style_source = COALESCE(style_source, 'text') WHERE id = ?`).bind(u.closure, u.belted, u.id)));
-  }
-  summary.styleFromText = styleUpdates.length;
-
+  // Photo style checks fill gaps left by updateEvidence's text pass.
   const styleChecks = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE style_checked_at IS NULL AND (closure IS NULL OR belted IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
-      AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-      AND is_black = 0 AND json_valid(image_urls) AND json_array_length(image_urls) >= 1
-    ORDER BY ${TARGET_FIBRE_ANY} DESC,
+    WHERE style_checked_at IS NULL AND (closure IS NULL OR belted IS NULL OR working_cuffs IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
+      AND (gender IS NULL OR gender <> 'women')
+      AND (garment = 'suit' OR ((is_coat IS NULL OR is_coat = 1) AND (cut IS NULL OR cut <> 'short') AND is_black = 0))
+      AND json_valid(image_urls) AND json_array_length(image_urls) >= 1
+      AND duplicate_of IS NULL
+    ORDER BY ${ARMANI_FRONT} DESC, (garment = 'suit' AND closure IS NULL) DESC,
+      CASE WHEN size_eu='52' AND size_length='L' THEN 0 WHEN size_eu='52' THEN 1
+        WHEN size_eu IS NULL OR size_eu IN ('50','54') THEN 2 ELSE 3 END,
+      stored_photos IS NOT NULL DESC, suit_set = 'complete' DESC,
+      garment = 'suit' DESC, ${TARGET_FIBRE_ANY} DESC,
       last_seen_at DESC
     LIMIT ?
   `).bind(styleLimit).all<{ id: string }>();
@@ -313,21 +310,42 @@ export async function runMaintenance(
   // gender, cut and colour no longer gate the check — a listing the parsers
   // filed as women's, short, black or not-a-coat can still carry a hidden
   // vicuña or a Milano Vice boutique label, and the label photo is the only
-  // place it shows. Listings checked before their photos were stored are
-  // queued once more: the check now reads our stored copies, which the
-  // platform CDN fetch it used before may have refused (Vestiaire 403).
+  // place it shows. Failed reads have a three-attempt limit per gallery.
+  const awaitingLabel = `label_checked_at IS NULL AND label_failures < 3
+      AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL
+      AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)`;
+  // A continuous influx of named brands would otherwise starve unbranded
+  // tailoring. Reserve up to two slots inside the existing model budget.
   const labelChecks = await env.DB.prepare(`
-    SELECT id FROM products
-    WHERE (label_checked_at IS NULL
-        OR (photos_stored_at IS NOT NULL AND label_checked_at IS NOT NULL AND label_checked_at < photos_stored_at))
-      AND is_active = 1 AND is_sold = 0
-      AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)
+    SELECT id FROM products WHERE ${awaitingLabel}
+    ORDER BY id IN (
+      SELECT id FROM products WHERE ${awaitingLabel}
+        AND (garment = 'suit' OR is_coat = 1 OR review_reason IS NOT NULL)
+        AND (brand IS NULL OR LOWER(brand) IN ('vintage','other','custom','bespoke','unbranded','handmade','unknown'))
+        AND title NOT LIKE '%armani%' AND title NOT LIKE '%ralph lauren%'
+      ORDER BY label_failures, json_array_length(image_urls) > 1 DESC,
+        garment = 'suit' DESC, size_eu = '52' DESC, last_seen_at DESC, id
+      LIMIT ?
+    ) DESC,
+    -- Archive hints only choose what to reread. Never send them to the
+    -- model or apply them to a different gallery.
+    id IN (
+      SELECT id FROM product_legacy_details JOIN products ON product_id = id
+      WHERE ${awaitingLabel} AND review_reason = 'Legacy label needs a photo check'
+        AND json_extract(label_snapshot, '$.gallery_version') = gallery_version
+      ORDER BY label_failures, json_extract(label_snapshot, '$.vicuna_hidden') DESC,
+        size_eu = '52' DESC, price_chf_cents ASC NULLS LAST, id
+      LIMIT ?
+    ) DESC,
     -- First Armani listings (Milano Vice label hunt) and Ralph Lauren
     -- listings (line/origin label hunt), then the likeliest hidden vicuña:
     -- no fine fibre stated, in vicuña's natural browns or with no real brand
     -- (vintage, tailor-made). Then the listings already in a fine fibre, to
     -- correct their composition.
-    ORDER BY CASE
+    label_failures, CASE
+        WHEN garment = 'suit' AND size_eu = '52' AND size_length = 'L' THEN -2
+        WHEN ${ARMANI_FRONT} AND enriched_at IS NOT NULL THEN -1
+        WHEN garment = 'suit' AND review_reason IS NOT NULL AND enriched_at IS NOT NULL THEN -1
         WHEN LOWER(COALESCE(title, '')) LIKE '%armani%' OR LOWER(COALESCE(brand, '')) LIKE '%armani%'
           OR LOWER(COALESCE(title, '')) LIKE '%ralph lauren%' OR LOWER(COALESCE(brand, '')) LIKE '%ralph lauren%'
           OR LOWER(COALESCE(title, '')) LIKE '%purple label%' OR LOWER(COALESCE(brand, '')) LIKE '%purple label%' THEN 0
@@ -344,7 +362,7 @@ export async function runMaintenance(
       stored_photos IS NOT NULL DESC,
       last_seen_at DESC
     LIMIT ?
-  `).bind(labelLimit).all<{ id: string }>();
+  `).bind(Math.min(2, Math.floor(labelLimit / 3)), Math.min(2, Math.floor(labelLimit / 5)), labelLimit).all<{ id: string }>();
   for (let i = 0; i < labelChecks.results.length; i += 100) {
     await env.SCRAPE_QUEUE.sendBatch(labelChecks.results.slice(i, i + 100).map((row, index) => ({
       delaySeconds: Math.min((i + index) * 4, 43_200),
@@ -352,35 +370,6 @@ export async function runMaintenance(
     })));
   }
   summary.queuedLabels = labelChecks.results.length;
-
-  // 5c'''''. Hidden-gem backfill: score listings whose labels were read
-  // before scoring existed (the label reader scores new reads itself).
-  const gemRows = await env.DB.prepare(`
-    SELECT id, brand, size_eu, label_facts,
-      ${MATERIAL_KEYS.map(key => `material_${key}_pct`).join(', ')}
-    FROM products
-    WHERE hidden_gem_score IS NULL AND label_checked_at IS NOT NULL AND is_active = 1
-    ORDER BY label_checked_at DESC LIMIT 300
-  `).all<Record<string, unknown>>();
-  const gemStatements = gemRows.results.map(row => {
-    let labelBrand: string | null = null;
-    try {
-      const facts = JSON.parse(String(row.label_facts || '{}')) as { brand_text?: string | null };
-      labelBrand = normaliseBrand(facts.brand_text);
-    } catch { /* keep seller brand */ }
-    const gem = scoreHiddenGem({
-      sellerBrand: (row.brand as string | null) ?? null,
-      trueBrand: labelBrand ?? (row.brand as string | null) ?? null,
-      materials: Object.fromEntries(MATERIAL_KEYS.map(key => [key, Number(row[`material_${key}_pct`] ?? 0)])),
-      sizeEu: (row.size_eu as string | null) ?? null,
-    });
-    return env.DB.prepare('UPDATE products SET hidden_gem_score = ?, hidden_gem_reasons = ? WHERE id = ?')
-      .bind(gem.score, JSON.stringify(gem.reasons), row.id as string);
-  });
-  for (let i = 0; i < gemStatements.length; i += 100) {
-    await env.DB.batch(gemStatements.slice(i, i + 100));
-  }
-  summary.hiddenGemScored = gemStatements.length;
 
   // 5d. Store photos in R2 for every live listing that doesn't have them yet.
   // Photo storage is no longer candidate-gated either: the label check above
@@ -390,7 +379,7 @@ export async function runMaintenance(
   const photos = await env.DB.prepare(`
     SELECT id FROM products
     WHERE stored_photos IS NULL AND is_active = 1 AND is_sold = 0
-      AND (image_urls IS NOT NULL OR thumbnail_url IS NOT NULL)
+      AND ((json_valid(image_urls) AND json_array_length(image_urls)>0) OR thumbnail_url IS NOT NULL)
     LIMIT ?
   `).bind(photoLimit).all<{ id: string }>();
   for (let i = 0; i < photos.results.length; i += 100) {
@@ -404,8 +393,8 @@ export async function runMaintenance(
   // 5e. (Re)index candidates in Vectorize when new or changed since last indexed
   const toEmbed = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
-      AND (embedded_at IS NULL OR (enriched_at IS NOT NULL AND enriched_at > embedded_at))
+    WHERE is_active = 1 AND is_sold = 0 AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1)
+      AND duplicate_of IS NULL AND embedded_at IS NULL
     LIMIT ?
   `).bind(embedLimit).all<{ id: string }>();
   const ids = toEmbed.results.map(row => row.id);
@@ -428,9 +417,14 @@ export async function runMaintenance(
     title: string;
     brand: string | null;
     size_eu: string | null;
+    size_length: string | null;
+    garment: string;
+    suit_set: string | null;
     price_chf_cents: number | null;
     platform_id?: string;
   }
+  await env.DB.prepare(`UPDATE products SET duplicate_of = NULL WHERE duplicate_of IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.id = products.duplicate_of AND p.is_active = 1 AND p.is_sold = 0)`).run();
   const dropped = new Set<string>();
   const markDuplicate = async (keeperId: string, dropId: string): Promise<boolean> => {
     const res = await env.DB.prepare('UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL AND is_active = 1')
@@ -438,23 +432,24 @@ export async function runMaintenance(
     return (res.meta.changes ?? 0) > 0;
   };
   const dupCandidates = await env.DB.prepare(`
-    SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
+    SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND embedded_at IS NOT NULL
       AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
-    ORDER BY last_seen_at DESC LIMIT 150
+    ORDER BY embedded_at DESC LIMIT 20
   `).all<DupRow>();
-  for (const row of dupCandidates.results) {
+  for (const row of env.LOCAL_MODE ? [] : dupCandidates.results) {
     if (dropped.has(row.id)) continue;
     const matches = await similarToScored(env, row.id, 5).catch(() => []);
     for (const match of matches) {
-      if (dropped.has(row.id) || dropped.has(match.id)) break;
+      if (dropped.has(row.id)) break;
+      if (dropped.has(match.id)) continue;
       // Cross-platform only, as in indexListings: a same-platform neighbour
       // may be a different coat, not a re-listing of this one.
       const matchPlatform = match.platform || match.id.split(':')[0];
       if (matchPlatform === row.id.split(':')[0]) continue;
       const other = await env.DB.prepare(`
-        SELECT id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
-        FROM products WHERE id = ?
+        SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
+        FROM products WHERE id = ? AND is_sold = 0
       `).bind(match.id).first<DupRow & { is_active: number; duplicate_of: string | null; is_fabric: number }>();
       if (!other?.is_active || other.duplicate_of || other.is_fabric) continue;
       if (!isDuplicatePair(row, other, match.score)) continue;
@@ -470,7 +465,7 @@ export async function runMaintenance(
   // both sizes and both prices known (unknowns are not compatibility), on
   // top of the 0.9 title threshold below.
   const titled = await env.DB.prepare(`
-    SELECT id, platform_id, title, brand, size_eu, price_chf_cents, enriched_at, stored_photos FROM products
+    SELECT id, platform_id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
       AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
       AND (is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
@@ -486,7 +481,7 @@ export async function runMaintenance(
     for (let i = 0; i < bucket.length; i++) {
       for (let j = i + 1; j < bucket.length; j++) {
         const [a, b] = [bucket[i], bucket[j]];
-        if (dropped.has(a.id) || dropped.has(b.id)) continue;
+        if (dropped.size >= 50 || dropped.has(a.id) || dropped.has(b.id)) continue;
         // Cross-platform only, as in both vector passes: identical generic
         // titles on the same platform can still be two different coats.
         if (a.platform_id && a.platform_id === b.platform_id) continue;
@@ -502,6 +497,7 @@ export async function runMaintenance(
     }
   }
 
+  await refreshMarket(env);
   console.log('Maintenance:', JSON.stringify(summary));
   return summary;
 }

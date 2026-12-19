@@ -6,7 +6,7 @@ import { parseStoredPhotos, photoPath, storedPhotoIndex } from '../services/phot
  * rest of the codebase works with camelCase. Normalise a raw row before it is
  * scored or serialised.
  */
-function normaliseRow(product: ProductData): Record<string, any> {
+function normaliseRow(product: ProductData | Record<string, unknown>): Record<string, any> {
   const p = product as unknown as Record<string, any>;
   const read = (camel: string, snake: string, fallback: unknown = undefined) => {
     if (p[camel] !== undefined) return p[camel];
@@ -43,6 +43,15 @@ function normaliseRow(product: ProductData): Record<string, any> {
     isBlack: read('isBlack', 'is_black', 0) ?? 0,
 
     garment: read('garment', 'garment', 'coat') ?? 'coat',
+    seller: read('seller', 'seller_facts'),
+    suitSet: read('suitSet', 'suit_set'),
+    armaniDate: read('armaniDate', 'armani_date'),
+    visualFacts: read('visualFacts', 'visual_facts'),
+    reviewReason: read('reviewReason', 'review_reason'),
+    labelStatus: read('labelStatus', 'label_status'),
+    galleryVersion: read('galleryVersion', 'gallery_version', 0),
+    comparableCents: read('comparableCents', 'comparable_cents'),
+    comparableCount: read('comparableCount', 'comparable_count'),
     sizeLength: read('sizeLength', 'size_length', null),
     hiddenGemScore: read('hiddenGemScore', 'hidden_gem_score', null),
     hiddenGemReasons: read('hiddenGemReasons', 'hidden_gem_reasons', null),
@@ -73,9 +82,11 @@ function normaliseRow(product: ProductData): Record<string, any> {
     gender: read('gender', 'gender', null),
     cut: read('cut', 'cut', null),
     closure: read('closure', 'closure', null),
+    styleSource: read('styleSource', 'style_source', null),
     belted: read('belted', 'belted', null),
     vicunaHidden: read('vicunaHidden', 'vicuna_hidden', 0),
     milanoVice: read('milanoVice', 'milano_vice', 0),
+    workingCuffs: read('workingCuffs', 'working_cuffs', null),
     rlLine: read('rlLine', 'rl_line', null),
     labelOrigin: read('labelOrigin', 'label_origin', null),
     labelOriginOfUsaFabric: read('labelOriginOfUsaFabric', 'label_origin_of_usa_fabric', 0),
@@ -155,7 +166,7 @@ function contradictsSellerValue(correction: Record<string, unknown>): boolean {
     return Boolean(from && typeof from === 'object' && !Array.isArray(from)
       && Object.values(from as Record<string, unknown>).some(value => Number(value) !== 0));
   }
-  if (field === 'size_eu' || field === 'brand' || field === 'gender') {
+  if (field === 'size_eu' || field === 'size_length' || field === 'brand' || field === 'gender') {
     const from = correction.from;
     return from !== null && from !== undefined && from !== '';
   }
@@ -173,7 +184,12 @@ function parseJsonObject(value: unknown): Record<string, unknown> | null {
   }
 }
 
-export function formatProductResponse(product: ProductData): Record<string, any> {
+export function listingChecked(seller: unknown, checkedAt: unknown): boolean {
+  const source = parseJsonObject(seller)?.source;
+  return (source === 'inventory' || source === 'detail') && Date.parse(String(checkedAt)) >= Date.now() - 7 * 86400_000;
+}
+
+export function formatProductResponse(product: ProductData | Record<string, unknown>): Record<string, any> {
   const p = normaliseRow(product);
 
   // A negative share means "mentioned, percentage unknown" (see MATERIAL_PRESENT_UNKNOWN).
@@ -207,7 +223,7 @@ export function formatProductResponse(product: ProductData): Record<string, any>
   // on demand by servePhoto), so the browser never hotlinks a platform CDN —
   // Vestiaire answers those with 403. Stored keys carry their source index
   // (a failed photo 0 leaves a sparse list), so URLs use the real index.
-  const displayIndexes = storedPhotos.length > 0
+  const displayIndexes = storedPhotos.length > 0 && !labelFacts?.photos && !p.reviewReason && p.garment !== 'suit'
     ? storedPhotos.map((key, position) => storedPhotoIndex(key) ?? position)
     : imageUrls.map((_, index) => index);
 
@@ -275,10 +291,10 @@ export function formatProductResponse(product: ProductData): Record<string, any>
 
     // Our copies via /img (see displayIndexes above); platform URLs only as
     // the frontend fallback when /img cannot produce the photo either.
-    imageUrls: displayIndexes.map(index => photoPath(p.id, index, 1200)),
+    imageUrls: displayIndexes.map(index => photoPath(p.id, index, 1200, p.galleryVersion)),
     thumbnailUrl: displayIndexes.length > 0
-      ? photoPath(p.id, displayIndexes[0], 480)
-      : (p.thumbnailUrl ? photoPath(p.id, 0, 480) : p.thumbnailUrl),
+      ? photoPath(p.id, displayIndexes[0], 480, p.galleryVersion)
+      : (p.thumbnailUrl ? photoPath(p.id, 0, 480, p.galleryVersion) : p.thumbnailUrl),
     sourceImageUrls: imageUrls.length > 0 ? imageUrls : (p.thumbnailUrl ? [p.thumbnailUrl] : []),
     // Text transcribed from the listing photos (labels and other legible text).
     labelFacts,
@@ -308,6 +324,17 @@ export function formatProductResponse(product: ProductData): Record<string, any>
 
     priceChfCents: p.priceChfCents,
     garment: p.garment ?? 'coat',
+    seller: parseJsonObject(p.seller),
+    listingChecked: listingChecked(p.seller, p.enrichedAt),
+    suitSet: p.suitSet,
+    armaniDate: parseJsonObject(p.armaniDate),
+    visualLeads: parseJsonObject(p.visualFacts)?.signals ?? [],
+    reviewReason: p.reviewReason,
+    labelStatus: p.labelStatus,
+    galleryVersion: p.galleryVersion,
+    comparableCents: p.comparableCents,
+    comparableCount: p.comparableCount,
+    belowMarketPct: p.comparableCents && p.priceChfCents ? Math.round((1 - p.priceChfCents / p.comparableCents) * 100) : null,
     sizeLength: p.sizeLength ?? null,
     hiddenGemScore: p.hiddenGemScore === null || p.hiddenGemScore === undefined ? null : Number(p.hiddenGemScore),
     hiddenGemReasons: parseJsonArray(p.hiddenGemReasons),
@@ -315,9 +342,13 @@ export function formatProductResponse(product: ProductData): Record<string, any>
     gender: p.gender,
     cut: p.cut,
     closure: p.closure ?? null,
+    styleSource: p.styleSource ?? null,
     belted: p.belted === null || p.belted === undefined ? null : Boolean(p.belted),
     vicunaHidden: Boolean(p.vicunaHidden),
     milanoVice: Boolean(p.milanoVice),
+    // Working (surgeon's) cuffs: true = visibly open vent / seller states it,
+    // false = faux buttons read in text or photos, null = unknown.
+    workingCuffs: p.workingCuffs === null || p.workingCuffs === undefined ? null : Boolean(p.workingCuffs),
     // Ralph Lauren line / printed origin / fit tab read off the label photos.
     rlLine: p.rlLine ?? null,
     labelOrigin: p.labelOrigin ?? null,

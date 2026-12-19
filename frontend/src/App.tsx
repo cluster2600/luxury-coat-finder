@@ -8,6 +8,7 @@ import { Saved } from './pages/Saved';
 import { Alerts } from './pages/Alerts';
 import { Preferences } from './pages/Preferences';
 import { Platforms } from './pages/Platforms';
+import { Shops } from './pages/Shops';
 import { About, Contact, Guide } from './pages/Info';
 
 export default function App() {
@@ -27,7 +28,8 @@ function AppInner() {
 
   const handleSearch = useCallback((query: string) => {
     setSearchValue(query);
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(window.location.pathname === '/search' ? window.location.search : '');
+    if (!params.has('garment') && /\b(?:suits?|anzug|costume|completo)\b/i.test(query)) params.set('garment', 'suit');
     params.set('q', query);
     navigate(`/search?${params.toString()}`);
   }, [navigate]);
@@ -51,6 +53,7 @@ function AppInner() {
         <Route path="/saved" element={<Saved />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/preferences" element={<Preferences />} />
+        <Route path="/shops" element={<Shops />} />
         <Route path="/platforms" element={<Platforms />} />
         <Route path="/platforms/:id" element={<Navigate to="/platforms" replace />} />
         <Route path="/guide/*" element={<Guide />} />

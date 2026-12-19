@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { detectBelted, detectClosure } from '../src/worker/utils/parse';
+import { detectBelted, detectClosure, detectWorkingCuffs } from '../src/worker/utils/parse';
 import { buildSearchQuery } from '../src/worker/utils/search';
-import { parseStyleAnswer } from '../src/worker/services/style';
+import { parseStyleAnswer, styleFromText } from '../src/worker/services/style';
 
 describe('detectClosure', () => {
   it.each([
     ['Double-breasted cashmere overcoat', 'double'],
+    ['MANI Navy Wool Suit Double Breast Italy', 'double'],
+    ['Armani Zweireiher Anzug', 'double'],
+    ['Armani 6x1 suit', 'double'],
+    ['Trousers 36x31', null],
+    ['Boglioli Single-Breast Suit', 'single'],
     ['Kiton DB camel coat', 'double'],
     ['Zweireihiger Kaschmirmantel', 'double'],
     ['Cappotto doppiopetto in alpaca', 'double'],
@@ -37,6 +42,51 @@ describe('detectBelted', () => {
   });
 });
 
+describe('detectWorkingCuffs', () => {
+  it.each([
+    ['Purple Label suit with working cuffs', true],
+    ['Working cuff, four buttons', true],
+    ['Functional sleeve buttonholes', true],
+    ['Surgeon’s cuffs, leave one open', true],
+    ["surgeon's cuffs", true],
+    ['Cuffs that actually open', true],
+    ['Mantelovercoat with functional cuffs', true],
+    ['Funktionsknopflöcher am Ärmel', true],
+    ['Echte, aufknöpfbare Ärmelschlitze', true],
+    ['Manteau à boutonnières fonctionnelles', true],
+    ['Cappotto con polsini funzionanti', true],
+    ['Giacca con asole funzionanti ai polsini', true],
+    ['Working cuffs throughout, fourth button dummy', true],
+    ['Faux surgeon cuffs', false],
+    ['Non-functional sleeve buttons', false],
+    ['Fake working cuffs, sewn on', false],
+    ['Buttons are sewn on, decorative only', false],
+    ['Dummy buttons only', false],
+    ['Knopflöcher nicht offen, nur aufgestickt', false],
+    ['Boutons de manches non fonctionnels', false],
+    ['Asole non apribili, solo decorativi', false],
+    ['Four-button cuff', null],
+    ['Unfinished sleeves, basted and ready for the tailor', null],
+    ['Cashmere overcoat', null],
+    ['', null],
+  ])('%s → %s', (text, expected) => {
+    expect(detectWorkingCuffs(text)).toBe(expected);
+  });
+});
+
+describe('styleFromText working cuffs', () => {
+  it('fills working_cuffs from the text without overwriting a known value', () => {
+    const rows = [
+      { id: 'a', title: 'Coat with working cuffs', description: null, closure: 'single', belted: 1, working_cuffs: null },
+      { id: 'b', title: 'Cashmere coat', description: 'faux working cuffs', closure: 'single', belted: 1, working_cuffs: 1 },
+      { id: 'c', title: 'Cashmere coat', description: null, closure: 'single', belted: 1, working_cuffs: null },
+    ];
+    expect(styleFromText(rows)).toEqual([
+      { id: 'a', closure: 'single', belted: 1, workingCuffs: 1 },
+    ]);
+  });
+});
+
 describe('style filter', () => {
   const base = { materials: [], excludedColors: [] } as any;
   it('ORs closures and ANDs the belt', () => {
@@ -47,12 +97,21 @@ describe('style filter', () => {
   it('adds nothing without styles', () => {
     expect(buildSearchQuery(base).query).not.toContain('closure');
   });
+  it('filters on working cuffs', () => {
+    expect(buildSearchQuery({ ...base, styles: ['working_cuffs'] }).query).toContain('working_cuffs = 1');
+  });
 });
 
 describe('parseStyleAnswer', () => {
   it('reads the model JSON', () => {
     expect(parseStyleAnswer('{"closure":"double","belted":false,"confidence":0.9}')).toMatchObject({ closure: 'double', belted: false, confidence: 0.9 });
     expect(parseStyleAnswer('nonsense')).toBeNull();
+  });
+  it('reads working_cuffs and defaults it to null', () => {
+    expect(parseStyleAnswer('{"closure":"single","belted":true,"working_cuffs":true,"confidence":0.85}'))
+      .toMatchObject({ workingCuffs: true });
+    expect(parseStyleAnswer('{"closure":"single","belted":true,"confidence":0.85}'))
+      .toMatchObject({ workingCuffs: null });
   });
 });
 

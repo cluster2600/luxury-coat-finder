@@ -33,9 +33,10 @@ export const Preferences = () => {
     <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
       <h1 className="mb-2 font-serif text-3xl font-bold text-luxury-900">Preferences</h1>
       <p className="mb-8 text-luxury-500">
-        What counts as a match for alerts. Sign in to save coats and see alerts.
+        {owner.local ? 'Local catalogue. Saved items and alerts stay on this computer.'
+          : 'Choose which coats and suits should trigger alerts.'}
       </p>
-      <SignInCard />
+      {!owner.local && owner.authenticated !== null && <SignInCard />}
       {owner.authenticated && <PreferencesForm />}
     </div>
   );
@@ -133,6 +134,7 @@ const SignInCard = () => {
 };
 
 const PreferencesForm = () => {
+  const { local } = useOwner();
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [brandsText, setBrandsText] = useState('');
   const [maxPriceText, setMaxPriceText] = useState('');
@@ -147,7 +149,7 @@ const PreferencesForm = () => {
       if (res.data) {
         setPrefs(res.data);
         setBrandsText((res.data.preferredBrands ?? []).join(', '));
-        setMaxPriceText(res.data.maxPriceCents ? String(Math.round(res.data.maxPriceCents / 100)) : '');
+        setMaxPriceText(res.data.maxPriceCents ? String(res.data.maxPriceCents / 100) : '');
       } else {
         setMessage({ ok: false, text: res.error || 'Could not load preferences' });
       }
@@ -217,10 +219,10 @@ const PreferencesForm = () => {
             {SIZES.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
         </Field>
-        <Field label="Minimum length (cm)">
+        <Field label="Minimum coat length (cm)">
           <input
             type="number"
-            min={60}
+            min={0}
             max={200}
             value={prefs.minLengthCm}
             onChange={e => update({ minLengthCm: Number(e.target.value) || 0 })}
@@ -231,6 +233,7 @@ const PreferencesForm = () => {
           <input
             type="number"
             min={0}
+            step="0.01"
             value={maxPriceText}
             onChange={e => setMaxPriceText(e.target.value)}
             className="w-full rounded-lg border border-luxury-300 px-3 py-2.5"
@@ -238,7 +241,20 @@ const PreferencesForm = () => {
         </Field>
       </div>
 
-      <Field label="Excluded colours">
+      <Field label="Suit alerts · complete sets" hint="Uses your EU size, budget, brands and condition. Material, colour and minimum length above are coat filters.">
+        <select className="w-full rounded-lg border border-luxury-300 bg-white p-3"
+          aria-label="Suit alerts" value={prefs.suitAlert} onChange={e => update({ suitAlert: e.target.value as UserPreferences['suitAlert'] })}>
+          <option value="off">Off</option>
+          <option value="long">Explicit Long only</option>
+          <option value="measured">Long or EU 52 Regular / unknown with a jacket ≥79 cm</option>
+          <option value="any">Any tailoring length</option>
+        </select>
+        <label className="mt-3 flex items-center gap-2">
+          <input type="checkbox" checked={prefs.suitDouble} onChange={e => update({ suitDouble: e.target.checked })} />
+          Double-breasted only
+        </label>
+      </Field>
+      <Field label="Excluded coat colours">
         <div className="flex flex-wrap gap-2">
           {COLORS.map(c => (
             <button
@@ -290,8 +306,9 @@ const PreferencesForm = () => {
         <span>
           Send notifications
           <span className="block text-xs text-luxury-500">
-            Alerts always appear on the Alerts page. Push notifications go to the webhook configured on the
-            Worker (the <code>ALERT_WEBHOOK_URL</code> secret); nothing is sent if it isn't set.
+            Alerts always appear on the Alerts page. {local
+              ? 'Scans run with --notify also send a macOS notification.'
+              : 'Push notifications require a configured webhook.'}
           </span>
         </span>
       </label>

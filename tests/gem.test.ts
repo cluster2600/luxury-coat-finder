@@ -53,14 +53,15 @@ describe('scoreHiddenGem', () => {
     expect(gem.score).toBe(20); // 15 tier + 5 size, no contradiction bonus
   });
 
-  it('counts only the best fine fibre', () => {
-    const gem = scoreHiddenGem({
+  it('counts only the best fine fibre and caps honestly advertised pieces below the badge', () => {
+    const piece = {
       sellerBrand: 'Brioni',
       trueBrand: 'Brioni',
       materials: { vicuna: 100, cashmere: -1 },
       sizeEu: null,
-    });
-    expect(gem.score).toBe(70); // 30 tier + 40 vicuña (best fibre), no stack
+    };
+    expect(scoreHiddenGem(piece).score).toBe(49);
+    expect(scoreHiddenGem({ ...piece, hiddenFibre: true }).score).toBe(70); // 30 tier + 40 vicuña, no stack
   });
 
   it('gives near-zero to an honestly labeled mid-market piece', () => {

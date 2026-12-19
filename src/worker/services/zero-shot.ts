@@ -168,6 +168,7 @@ interface ContainerClassification {
 }
 
 async function classifyWithFashionModel(env: Pick<Env, 'FASHION_MODEL'>, images: string[], classes: Record<string, string[]>): Promise<ContainerClassification[]> {
+  if ('LOCAL_MODE' in env && env.LOCAL_MODE) throw new Error('Cloud containers disabled in local mode');
   const response = await env.FASHION_MODEL.fetch('http://fashion-model/classify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

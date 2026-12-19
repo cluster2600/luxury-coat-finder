@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { embeddingText, isDuplicatePair, pickDuplicateKeeper, titleSimilarity, vectorId } from '../src/worker/services/semantic';
+import { openLocal } from '../scripts/local/db.mjs';
 import { buildSearchQuery } from '../src/worker/utils/search';
 
 const row = {
@@ -46,6 +47,11 @@ describe('isDuplicatePair', () => {
 
   it('rejects low scores, other brands, other sizes and far-off prices', () => {
     expect(isDuplicatePair(a, b, 0.8)).toBe(false);
+    expect(isDuplicatePair(a, { ...b, size_eu: null }, 0.99)).toBe(false);
+    expect(isDuplicatePair({ ...a, size_length: 'L' }, { ...b, size_length: 'R' }, 0.99)).toBe(false);
+    const suit = { ...a, garment: 'suit', suit_set: 'complete' };
+    expect(isDuplicatePair(suit, { ...b, garment: 'coat' }, 0.99)).toBe(false);
+    expect(isDuplicatePair(suit, { ...suit, suit_set: 'unknown' }, 0.99)).toBe(false);
     expect(isDuplicatePair(a, { ...b, brand: 'Brioni', title: 'Brioni overcoat' }, 0.99)).toBe(false);
     expect(isDuplicatePair(a, { ...b, size_eu: '48' }, 0.99)).toBe(false);
     expect(isDuplicatePair(a, { ...b, price_chf_cents: 300000 }, 0.99)).toBe(false);
@@ -69,8 +75,15 @@ describe('pickDuplicateKeeper', () => {
 describe('search with semantic matches', () => {
   it('adds meaning matches to word matches and hides duplicates', () => {
     const { query, params } = buildSearchQuery({ q: 'long camel coat', semanticIds: new Map([['a:1', 0.8], ['b:2', 0.7]]) });
-    expect(query).toContain('duplicate_of IS NULL');
-    expect(query).toContain('OR id IN (?,?)');
-    expect(params).toEqual(expect.arrayContaining(['a:1', 'b:2']));
+    const { db } = openLocal(':memory:');
+    try {
+      db.exec("INSERT INTO products(id,platform_id,external_id,url,title,duplicate_of) VALUES " +
+        "('a:1','vinted','1','url1','overcoat',NULL),('b:2','vinted','2','url2','camel', 'a:1')," +
+        "('c:3','vinted','3','url3','long camel coat',NULL)");
+      const ids = db.prepare(query).all(...params).map(row => row.id);
+      expect(ids.sort()).toEqual(['a:1', 'c:3']);
+    } finally {
+      db.close();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { makerChoices } from '../../../../src/tailors';
 import { useState } from 'react';
 import {
   X,
@@ -52,13 +53,17 @@ const PRICE_RANGES = [
   { value: '1000000', label: 'Under CHF 10,000' },
 ];
 
-// Only the platforms that are actually scraped. Sanpetuna is added per product URL.
+// Includes local catalogue importers.
 const PLATFORMS = [
   { id: 'vestiaire', name: 'Vestiaire Collective' },
   { id: 'grailed', name: 'Grailed' },
   { id: 'vinted', name: 'Vinted' },
   { id: 'ricardo', name: 'Ricardo (CH)' },
   { id: 'tutti', name: 'tutti.ch (CH)' },
+  { id: 'sylk', name: 'SYLK' },
+  { id: 'ndwc0', name: 'NDWC0' },
+  { id: 'nishikino', name: 'NISHIKINO' },
+  { id: 'hamlets', name: "Hamlet’s Vintage" },
   { id: 'sanpetuna', name: 'Sanpetuna' },
   { id: 'ebay', name: 'eBay' },
 ];
@@ -66,9 +71,17 @@ const PLATFORMS = [
 const CONDITIONS = ['New with tags', 'Like new', 'Excellent', 'Good', 'Fair'];
 
 const STYLES = [
+  { value: 'complete_set', label: 'Suit with trousers', hint: 'Listing explicitly describes a set' },
+  { value: 'measured_52', label: 'EU 52 · measured alternative', hint: 'Jacket ≥79 cm, Regular or length suffix unknown. Selecting this clears the length suffix.' },
+  { value: 'inventory', label: 'Listing checked', hint: 'Detail page or dealer inventory checked in the last seven days' },
+  { value: 'review', label: 'Needs review', hint: 'Promising listing with incomplete or ambiguous photo evidence' },
+  { value: 'armani_90s', label: 'Armani · seller dates to 1990s', hint: 'Seller claim without known conflicting label dates' },
+  { value: 'armani_era', label: '1980–85 Armani candidates', hint: 'At least two period cues, no known exclusion. Check the evidence in details.' },
   { value: 'double_breasted', label: 'Double-breasted', hint: 'Two rows of buttons' },
+  { value: 'unknown_closure', label: 'Front not identified', hint: 'Include unclassified fronts alongside any selected closure' },
   { value: 'single_breasted', label: 'Single-breasted', hint: 'One row, or a hidden fly front' },
   { value: 'belted', label: 'Belted', hint: 'Combined with the above: belted ones only' },
+  { value: 'working_cuffs', label: 'Working cuffs', hint: 'Surgeon’s cuffs — sleeve buttons that really unbutton, stated by the seller or read off an open cuff vent in the photos' },
   { value: 'hidden_vicuna', label: 'Hidden vicuña', hint: 'Vicuña read on the label, not mentioned by the seller' },
   { value: 'milano_vice', label: 'Milano Vice label', hint: '“G. Armani exclusive for MILANO VICE” boutique label read in the photos' },
   { value: 'purple_label', label: 'Purple Label', hint: 'Ralph Lauren Purple Label read on the neck label in the photos' },
@@ -126,6 +139,7 @@ export const SearchFilters = ({
       minLengthCm: 120,
       maxPriceCents: null,
       preferredBrands: [],
+      maker: '',
       preferredConditions: [],
       shipsToCountry: null,
       platforms: [],
@@ -144,7 +158,7 @@ export const SearchFilters = ({
       case 'materials':
         return materials.length;
       case 'brands':
-        return brands.length;
+        return brands.length + (filters.maker ? 1 : 0);
       case 'style':
         return styles.length;
       case 'size':
@@ -167,7 +181,9 @@ export const SearchFilters = ({
   const brandQueryLower = brandQuery.trim().toLowerCase();
   const visibleBrands: Array<{ brand: string; count?: number }> = [
     ...brands.filter(brand => !facetNames.has(brand)).map(brand => ({ brand })),
-    ...(brandFacets ?? []).filter(row => !brandQueryLower || row.brand.toLowerCase().includes(brandQueryLower)),
+    ...(brandFacets ?? []).filter(row => brandQueryLower === 'mani'
+      ? row.brand === 'MANI'
+      : row.brand.toLowerCase().includes(brandQueryLower)),
   ];
 
   const content = (
@@ -231,6 +247,15 @@ export const SearchFilters = ({
 
         {activeTab === 'brands' && (
           <Section title="Brands" description="Leave empty for all brands. Counts are listings per brand in the catalogue.">
+            <label className="block text-sm text-luxury-800">
+              Maker mentioned in listing or label
+              <select className="mt-1 h-10 w-full rounded-lg border border-luxury-300 px-2"
+                value={filters.maker || ''} onChange={e => onFiltersChange({ maker: e.target.value, page: 1 })}>
+                <option value="">Any maker</option>
+                {makerChoices.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+              <span className="text-xs text-luxury-500">Includes aliases and references to other houses. Check the actual garment label.</span>
+            </label>
             <input
               type="search"
               value={brandQuery}
@@ -276,7 +301,7 @@ export const SearchFilters = ({
         )}
 
         {activeTab === 'style' && (
-          <Section title="Style" description="Read from the listing text, or from the photos when the text doesn't say. Coats of unknown style are hidden while a style is selected.">
+          <Section title="Style" description="Read from the listing text, or from the photos when the text doesn't say. Select more than one front type to include either.">
             <div className="grid gap-2">
               {STYLES.map(style => {
                 const checked = styles.includes(style.value);
@@ -284,7 +309,11 @@ export const SearchFilters = ({
                   <button
                     key={style.value}
                     type="button"
-                    onClick={() => onFiltersChange({ styles: toggleValue(styles, style.value), page: 1 })}
+                    onClick={() => onFiltersChange({
+                      ...(!checked && ['complete_set', 'measured_52'].includes(style.value) && { garment: 'suit' }),
+                      ...(!checked && style.value === 'measured_52' && { sizeLength: '', targetSizeEu: '52' }),
+                      styles: toggleValue(styles, style.value), page: 1,
+                    })}
                     className={cn(
                       'flex flex-col items-start rounded-xl border px-3 py-2.5 text-left text-sm transition-colors',
                       checked
@@ -310,7 +339,7 @@ export const SearchFilters = ({
                 {[
                   { value: 'coat', label: 'Coats' },
                   { value: 'suit', label: 'Suits' },
-                  { value: 'any', label: 'Coats + suits' },
+                  { value: 'any', label: 'All incl. separates' },
                 ].map(option => (
                   <button
                     key={option.value}
@@ -341,7 +370,10 @@ export const SearchFilters = ({
                   <button
                     key={option.value || 'any'}
                     type="button"
-                    onClick={() => onFiltersChange({ sizeLength: option.value, page: 1 })}
+                    onClick={() => onFiltersChange({
+                      sizeLength: option.value, page: 1,
+                      ...(option.value && { styles: styles.filter(s => s !== 'measured_52') }),
+                    })}
                     className={cn(
                       'h-9 rounded-lg border px-3 text-sm font-medium transition-colors',
                       (filters.sizeLength ?? '') === option.value
@@ -405,7 +437,7 @@ export const SearchFilters = ({
                 >
                   Any length
                 </button>
-                {LENGTHS.map(length => (
+                {(filters.garment === 'suit' ? [75, 78, 79, 80, 82] : LENGTHS).map(length => (
                   <button
                     key={length}
                     type="button"
@@ -430,13 +462,13 @@ export const SearchFilters = ({
                 onChange={e => onFiltersChange({ strict: e.target.checked, page: 1 })}
                 className="mt-0.5 h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
               />
-              <span>Only confirmed size &amp; length <span className="block text-xs text-luxury-500">Otherwise listings with an unknown size or length are shown lower down.</span></span>
+              <span>{filters.minLengthCm ? 'Only confirmed size & length' : 'Only known sizes'} <span className="block text-xs text-luxury-500">Unknown values for these filters otherwise rank lower.</span></span>
             </label>
           </Section>
         )}
 
         {activeTab === 'color' && (
-          <Section title="Excluded colors" description="Black is excluded by default.">
+          <Section title="Excluded colors" description="Select colours to hide.">
             <div className="flex flex-wrap gap-2">
               {COLORS.map(color => {
                 const excluded = excludedColors.includes(color);
@@ -537,7 +569,7 @@ export const SearchFilters = ({
 
       <div className="flex items-center justify-between gap-3 border-t border-luxury-200 p-4">
         <span className="text-sm text-luxury-500">
-          {resultsCount} coat{resultsCount === 1 ? '' : 's'}
+          {resultsCount} listing{resultsCount === 1 ? '' : 's'}
         </span>
         {hasActiveFilters && (
           <Button variant="ghost" size="sm" onClick={clearAll}>

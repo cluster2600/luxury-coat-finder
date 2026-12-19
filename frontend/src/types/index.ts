@@ -17,11 +17,13 @@ export type SortBy =
   | 'price_desc'
   | 'newest'
   | 'oldest'
+  | 'bargain'
   | 'discount'
   | 'length_desc'
   | 'material_score';
 
 export interface SearchFilters {
+  maker?: string;
   q: string;
   materials: MaterialType[];
   excludedColors: string[];
@@ -46,6 +48,48 @@ export interface SearchFilters {
   sortOrder: 'asc' | 'desc';
   page: number;
   limit: number;
+}
+
+interface DirectoryEntry {
+  id: number;
+  name: string;
+  url: string;
+  notes: string;
+  links: { label: string; url: string }[];
+  checked_on: string;
+}
+
+export interface Shop extends DirectoryEntry {
+  country: string;
+  kind: 'resale' | 'market' | 'retail' | 'outlet' | 'tailor';
+  priority: number;
+  location: string;
+  channel: string;
+  online: number;
+  focus: string;
+  armani: string;
+}
+
+export interface ShopFind extends DirectoryEntry {
+  photo_url: string | null;
+  photo_rotation: number;
+  maker_id: string | null;
+  shop_id: number | null;
+  shop: string | null;
+  country: string | null;
+  category: 'resale52' | 'new52' | 'conflict' | 'other' | 'uncertain' | 'coat' | 'single' | 'jacket';
+  status: 'listed' | 'sold' | 'ended';
+  currency: string;
+  price_cents: number;
+  size_evidence: string;
+  jacket_cm: string | null;
+  trousers_cm: string | null;
+  offer: string;
+}
+
+export interface ShopDirectory {
+  shops: Shop[];
+  finds: ShopFind[];
 }
 
 export interface Platform {
@@ -82,10 +126,29 @@ export interface Product {
   vicunaHidden?: boolean;
   /** "G. Armani exclusive for MILANO VICE" boutique label read in the photos. */
   milanoVice?: boolean;
+  listingChecked?: boolean;
+  seller?: { source?: 'inventory' | 'detail' | 'unverified' | 'card' | 'legacy'; brand?: string; raw_size?: string; size_eu?: string; size_length?: string };
+  suitSet?: 'complete' | 'jacket' | 'trousers' | 'unknown';
+  closure?: 'single' | 'double' | null;
+  styleSource?: 'text' | 'photo' | null;
+  armaniDate?: {
+    from: number | null; to: number | null; claimed: string | null; confidence: string;
+    cues: string[]; conflicts: string[]; bounds: string[]; photos: number[];
+    reissue: boolean; candidate: boolean;
+  } | null;
+  comparableCents?: number | null;
+  comparableCount?: number | null;
+  belowMarketPct?: number | null;
+  visualLeads?: { photo: number; lead: string }[];
+  galleryVersion?: number;
+  labelStatus?: string;
+  reviewReason?: string | null;
   /** Hidden-gem score 0–100: label truth vs the ad's claims. */
   hiddenGemScore?: number | null;
   hiddenGemReasons?: string[];
   /** Ralph Lauren line read off the neck label (purple_label, polo, rrl…). */
+  /** Working (surgeon's) cuffs: true = open vent read/stated, false = faux, null = unknown. */
+  workingCuffs?: boolean | null;
   rlLine?: string | null;
   /** Country on a printed "Made in …" care-label line, normalised. */
   labelOrigin?: string | null;
@@ -214,6 +277,7 @@ export interface LabelCorrection {
   field: string;
   from: unknown;
   to: unknown;
+  photos?: number[];
 }
 
 /** Text transcribed from a listing's photos by the label reader (Worker queue). */
@@ -228,6 +292,7 @@ export interface LabelFactsText {
   text?: string | null;
   /** 1-based photo numbers that showed a label. */
   photos?: number[];
+  readings?: { photo: number; text: string; reviewed?: boolean }[];
 }
 
 export interface UserPreferences {
@@ -239,6 +304,8 @@ export interface UserPreferences {
   maxPriceCents: number | null;
   preferredBrands: string[];
   preferredConditions: string[];
+  suitAlert: 'off' | 'long' | 'measured' | 'any';
+  suitDouble: boolean;
   notificationsEnabled: boolean;
 }
 
@@ -253,6 +320,7 @@ export type AlertKind = 'new_match' | 'price_drop' | 'sold';
 export interface Alert {
   id: string;
   kind: AlertKind;
+  currentMatch: boolean | null;
   productId: string;
   message: string;
   createdAt: string;

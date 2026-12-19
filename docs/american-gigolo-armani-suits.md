@@ -146,21 +146,51 @@ jacket). Market it as *Gigolo-cut homage*, never as Gere's tag size.
 garment-sizing content — no size runs, drops, "52L", "42L", Short/
 Regular/Long grading anywhere (its season list derives from press
 releases/reviews, and Archivio season/look pages likewise print no
-sizes). Italian/EU practice was numeric chest size + drop (6/7/8),
-length following size — no separate Long variant in EU catalogs
-sighted. Long existed **only in the US-market system**: Mani (US/
+sizes). No European catalogue size table was found, which does not
+establish whether Long was offered. A photographed Vestimenta ticket
+on [Vinted 11227770926](https://www.vinted.com/items/11227770926)
+shows “Taglia 42”, “Tg prod 52” and “Statura Lun” together; the
+seller quotes a 33-inch back. The market and year of that ticket are
+unconfirmed. Further US-market evidence: Mani (US/
 Canada line) garments carry photographed US tags reading "42 Long"/
 "42L" on dealer-dated 1980s pieces (Poppy's Vintage: Mani tuxedo
 jacket Size 42 Long; Mani sport coat Sz 42 L, label + 31″ length).
-Practical consequence: in EU listings, hunt by **measured jacket
-length ≥79 cm at EU52**, never by a literal "52L" label; in US-stock
-listings, 42L/44L tags are genuine period sizing.
+Hunt for explicit **52 Long / 42L** tags in every market. An EU52
+jacket measuring ≥79 cm without a Long designation is a secondary lead;
+“52/L” can be a letter-size conversion. US 44L corresponds to EU54L.
+
+**16 December 2026 — [Vinted 11227770926](https://www.vinted.com/items/11227770926).**
+Public product data reported in stock at USD 1,075. Photo 1 shows a
+double-breasted jacket. Photo 2 shows the sizing above, Borgonuovo 21,
+Vestimenta SpA and a shell of 48% pure new wool, 47% rayon and 5% nylon.
+The seller describes matching pleated trousers and a 33″ (83.8 cm)
+back; the five photos show no trousers. The overlapping label windows
+give roughly **1983–2005**. Neither an original 1980–85 suit nor a 1990s
+date is established. Check stock again before relying on this observation.
+
+**Other stock-checked 42L sets, 16 December 2026.** All three appear
+single-breasted or are described as such, so keep them outside the
+double-breasted results. These are asking prices, not valuations.
+
+- [Vinted 10037208207](https://www.vinted.com/items/10037208207) — USD 150.
+  Seller states 42 Long with pleated 34 × 34 trousers. Photo 5 shows a
+  pinstriped waistband marked Giorgio Armani / Le Collezioni. This is
+  consistent with 1979 onwards, not a dated ticket. The jacket appears
+  single-breasted.
+- [Vinted 10502991078](https://www.vinted.com/items/10502991078) — USD 100.
+  Seller calls this an Armani Collezioni single-breasted set. If accurate,
+  the unified line excludes original 1980s or 1990s manufacture.
+- [Vinted 11131119475](https://www.vinted.com/items/11131119475) — USD 795.
+  Seller states 42L and 35/32 trousers. The photo classifier suggests
+  single-breasted; no legible ticket establishes a date.
 
 ## 4. Live listings — Armani suits 52 Long (checked 2026-12-14)
 
-Primary = suit set, stated 42L/44L or EU/IT 52L/54L. 52-regular with
-measured jacket ≥78 cm flagged separately. Sizes recorded verbatim —
-structured-vs-title conflicts are common (store all three on the site).
+This historical sweep included adjacent sizes. The current primary target
+is a double-breasted suit set in stated US 42L or IT/EU 52L. US 44L/EU 54L
+is adjacent. EU 52 Regular or unknown length with a measured jacket back
+≥79 cm is a secondary lead. Sizes below are verbatim: compare the seller’s
+title and size field against the actual ticket.
 
 ### Detail-verified live sets
 
@@ -241,9 +271,10 @@ elsewhere with the same scepticism; the only documented screen wardrobe
 is RR lot 975 (unsold 2004, whereabouts unknown) and the museum-held
 archive pieces (§2).
 
-## 5. Site addition plan ("the next addition")
+## 5. Original site addition plan (historical)
 
-Current state: suits are dropped at save time — `classifyCoat()` rejects
+Implemented locally: see the [current search and discovery guide](../README.md).
+At the time of this plan suits were dropped at save time — `classifyCoat()` rejects
 `suit`/`Anzug` titles (`parse.ts` NOT_COAT_WORDS + German class), and
 `parseUsSuitSize` converts `42L → "52"` **discarding the L/R suffix**.
 
@@ -331,8 +362,14 @@ slim flat-front current cuts, 1990–94 collarless/4-button experiments.
 - MANI by Giorgio Armani: US/Canada line from 1979; US 42L tags
   photographed on 1980s pieces (market signal, not era, not Gere's size)
 - GFT manufacture tab: c.1978–2001 broad (strong endpoints, weak split);
-  Vestimenta (2001–06) / post-2000 Matelica Collezioni / Certilogo QR
+  Borgo 21 **company** (2001+) / post-2000 Matelica Collezioni / Certilogo QR
   (FW2018+) exclude the 1980s
+- Vestimenta is **not** a post-2000 exclusion. [Les Echos](https://www.lesechos.fr/2001/01/giorgio-armani-cree-une-societe-commune-avec-vestimenta-707561)
+  and [TextilWirtschaft](https://www.textilwirtschaft.de/fashion-management/armani-kooperiert-mit-vestimenta-33408)
+  report licensing since 1979. [Milano Finanza](https://www.milanofinanza.it/fashion/e-la-newco-con-armani-si-chiamera-borgo-21-912715)
+  dates the Borgo 21 joint venture to 2001. [Rete Archivi Biellesi](https://www.retearchivibiellesi.it/entita/3474-vestimenta)
+  dates Vestimenta’s liquidation to 2005. Treat 1979–2005 as a broad working window, not an exact production run.
+  Do not decode unverified “29.96” or “Stag. 46” factory numbers as a year.
 - Unsafe folklore — do not encode: script-vs-block wordmark dating,
   VCG "sizing tab ⇒ 1990s+" (contradicted by US-market 42L), GFT lotti
   decoding (no transcription found), drop-number stamps, Moessmer-on-label
@@ -571,7 +608,7 @@ product page; retail colour/name drift copied from 2026 pages
 
 **Original tells:** §6 dating key applies unchanged (Borgonuovo ≥1983,
 Emporio eagle ≥1981/82, Le Collezioni 1979, GFT broad window,
-Vestimenta/Matelica-post-2000/Certilogo exclusions); Archivio code
+Borgo 21 company/Matelica-post-2000/Certilogo exclusions); Archivio code
 grammar `GA_[M/W]_[SS/FW]_[year]_[entry]` with numeric/mannequin
 entries — `_RED2026` suffix and data IDs 92054–92073 are 2026 records;
 fibre must match the Archivio look description (re-editions replicate

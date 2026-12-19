@@ -98,7 +98,7 @@ describe('buildSearchQuery', () => {
   it('filters on the mislabeled corrections flag', () => {
     const { query } = buildSearchQuery({ styles: ['mislabeled'] });
     expect(query).toContain("json_extract(lc.value, '$.field') = 'vicuna_hidden'");
-    expect(query).toContain("json_extract(lc.value, '$.field') IN ('size_eu', 'brand', 'gender')");
+    expect(query).toContain("json_extract(lc.value, '$.field') IN ('size_eu', 'size_length', 'brand', 'gender')");
     expect(query).toContain("json_extract(lc.value, '$.from') IS NOT NULL");
     expect(buildSearchQuery({}).query).not.toContain('label_corrections');
   });
@@ -117,7 +117,8 @@ describe('buildSearchQuery', () => {
 
     const any = buildSearchQuery({ garment: 'any' });
     expect(any.query).not.toContain("COALESCE(garment, 'coat') = 'coat' AND (is_coat");
-    expect(any.query).toContain("OR COALESCE(garment, 'coat') = 'suit'");
+    // The all-items view also exposes short separates for review.
+    expect(any.query).not.toContain("cut <> 'short'");
   });
 
   it('filters hidden gems by score', () => {
@@ -127,12 +128,11 @@ describe('buildSearchQuery', () => {
 
   it('filters per brand, case-insensitively, any of the selected brands', () => {
     const one = buildSearchQuery({ preferredBrands: ['Kiton'] });
-    expect(one.query).toContain('LOWER(brand) IN (?)');
-    expect(one.params).toContain('kiton');
+    expect(one.query).toContain('LOWER(brand) IN');
+    expect(one.params).toContain('["kiton"]');
 
     const several = buildSearchQuery({ preferredBrands: ['Kiton', 'Brioni'] });
-    expect(several.query).toContain('LOWER(brand) IN (?,?)');
-    expect(several.params).toEqual(expect.arrayContaining(['kiton', 'brioni']));
+    expect(several.params).toContain('["kiton","brioni"]');
 
     expect(buildSearchQuery({ preferredBrands: [] }).query).not.toContain('LOWER(brand)');
   });
@@ -185,6 +185,14 @@ describe('calculateScores', () => {
     expect(calculateScores({ ...unknown, rlLine: 'lauren' }, filters).totalScore).toBe(plain);
     expect(calculateScores({ ...unknown, rlLine: 'chaps' }, filters).totalScore).toBe(plain);
     expect(calculateScores({ ...confirmed, rlLine: 'purple_label' }, filters).totalScore).toBe(1);
+  });
+
+  it('floats working cuffs slightly, neutral when unknown or faux', () => {
+    const plain = calculateScores(unknown, filters).totalScore;
+    expect(calculateScores({ ...unknown, workingCuffs: true }, filters).totalScore).toBeGreaterThan(plain);
+    expect(calculateScores({ ...unknown, workingCuffs: false }, filters).totalScore).toBe(plain);
+    expect(calculateScores({ ...unknown, workingCuffs: null }, filters).totalScore).toBe(plain);
+    expect(calculateScores({ ...confirmed, workingCuffs: true }, filters).totalScore).toBe(1);
   });
 });
 

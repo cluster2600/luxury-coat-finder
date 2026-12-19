@@ -10,7 +10,6 @@ import {
   parseExplicitLength,
   parsePrice,
   parseSizeField,
-  parseLengthSuffix,
   validEuSize,
   validLength,
   normaliseBrand,
@@ -18,24 +17,31 @@ import {
   detectCut,
   cutFromLength,
   classifySuit,
+  suitSet,
+  detectFur,
+  tailoringSize,
   type Gender,
 } from '../utils/parse';
 import { generateProductId } from '../utils/format';
 import { getRatesToChf, toChfCents } from '../utils/fx';
 import { compositionToText, extractListingFacts } from './ai-extract';
-import { evaluateAfterLabelCheck, evaluateProductAlerts } from './alerts';
+import { evaluateAfterLabelCheck, evaluateBatchAlerts, evaluateProductAlerts } from './alerts';
 import { applyVisualCheck, cutFromVisual, isBookPhoto, visualCheck } from './visual-check';
 import { applyPhotoLength } from './zero-shot';
-import { applyLabelCheck } from './labels';
-import { applyStyleCheck } from './style';
-import { parseStoredPhotos, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
+import { applyLabelCheck, listingBrand, sellerFacts, reconcileLabel, type LabelRow } from './labels';
+import { dateArmani, reviewLead } from '../utils/armani';
+import { applyStyleCheck, styleFromText } from './style';
+import { parseStoredPhotos, photoIdentity, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
 import { indexListings } from './semantic';
+import { isVintedOrigin } from './schedule';
 import { track } from '../utils/metrics';
 
 export { BlockedError };
 
-interface ScrapedProduct {
+export interface ScrapedProduct {
+  available?: boolean;
+  source?: 'inventory' | 'detail' | 'unverified' | 'card';
   externalId: string;
   url: string;
   title: string;
@@ -97,15 +103,16 @@ const CARD_PRICE_FRESH_DAYS = 3;
 /** How long a search page may wait for its platform slot. */
 const SEARCH_SLOT_WAIT_MS = 90_000;
 /** Detail pages queued per search job. */
-const ENRICH_PER_JOB = 25;
+const ENRICH_PER_JOB = 3;
 
 export function productIdFromUrl(platformId: string, productUrl: string): string {
   return generateProductId(platformId, externalIdFromUrl(new URL(productUrl), platformId));
 }
 
-export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env): Promise<void> {
+export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env, retryTransient = false): Promise<void> {
+  if (env.LOCAL_MODE) throw new Error('Cloud queues are disabled in local mode');
   if (message.kind === 'enrich' && message.productId) {
-    await enrichProduct(env, message.productId);
+    await enrichProduct(env, message.productId, { throwOnFailure: true });
     return;
   }
   if (message.kind === 'embed' && message.productIds?.length) {
@@ -121,11 +128,12 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     return;
   }
   if (message.kind === 'style' && message.productId) {
-    await applyStyleCheck(env, message.productId);
+    const result = await applyStyleCheck(env, message.productId);
+    if (result?.closure) await evaluateAfterLabelCheck(env, message.productId);
     return;
   }
   if (message.kind === 'label' && message.productId) {
-    const corrections = await applyLabelCheck(env, message.productId);
+    const corrections = await applyLabelCheck(env, message.productId, true);
     // Label facts can make a listing match (hidden fibre, corrected size, or
     // the Milano Vice flag) after detail enrichment already evaluated alerts.
     if (corrections.length > 0) await evaluateAfterLabelCheck(env, message.productId);
@@ -180,10 +188,16 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     for (let pageNumber = startPage; pageNumber < startPage + pageCount; pageNumber++) {
       const url = buildSearchUrl(platform, searchQuery, pageNumber, urlTemplate);
       try {
-        // Search pages may wait longer for their slot than single page reads (Vinted: 60 s spacing).
+        // Search pages can wait longer than a single detail read.
         const cards = await withPlatformSlot(env, platformId, () => withEngines(platformId, engine => scrapeCards(env, url, selector.productCard, engine)), SEARCH_SLOT_WAIT_MS);
         track(env, cards.length ? 'search_page' : 'search_empty', platformId, { value: cards.length, note: searchQuery });
         if (cards.length === 0) {
+          // A second visit cannot fit the Vinted slot. Report the empty
+          // result without triggering a cascade of governor-busy retries.
+          if (platformId === 'vinted') {
+            errors.push(`Page ${pageNumber}: no readable listing cards`);
+            break;
+          }
           // The AI fallback is a second visit; it also tells a block page apart from an empty result.
           const fallback = await withPlatformSlot(env, platformId, () => withEngines(platformId, async engine => {
             const result = await extractListingsWithAi(env, url, platform, engine);
@@ -197,11 +211,12 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
           }
         } else {
           for (const card of cards) {
-            const product = parseListingCard(card, platform);
+            const product = parseListingCard(card, platform, url);
             if (product) products.push(product);
           }
         }
       } catch (error) {
+        if (retryTransient && ((error instanceof PlatformPausedError && error.reason === 'busy') || isTransientBrowserError(error))) throw error;
         errors.push(`Page ${pageNumber}: ${errorMessage(error)}`);
         break;
       }
@@ -213,26 +228,32 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
     // except vicuña cloth lengths, which are kept apart for a tailor. Suits are
     // stored too, stamped garment='suit' in saveProduct.
     const coats = products.filter(product => classifyCoat(product.title) !== false
+      || /\b(?:blazer|sakko|giacca|sport jacket|suit jacket)\b/i.test(product.title)
       || classifySuit(product.title) === true
       || (isFabric(product.title) && Boolean(extractMaterials(product.title).vicuna)));
     const scopedGender: Gender | null = /\/(?:5-men|men-clothing)\b|catalog\/2051\b/.test(`${platform.search_url_template} ${urlTemplate ?? ''}`) ? 'men' : null;
     const skipped = products.length - coats.length;
 
-    for (const product of coats) {
-      try {
-        const result = await saveProduct(product, platformId, env, rates, scopedGender);
-        if (result === 'new') productsNew++;
-        if (result === 'updated') productsUpdated++;
-      } catch (error) {
-        errors.push(`Save ${product.externalId}: ${errorMessage(error)}`);
-      }
+    // Keep the D1 subrequest budget independent of the number of cards on a page.
+    for (let i = 0; i < coats.length; i += 50) {
+      const chunk = coats.slice(i, i + 50);
+      const added = await saveProducts(chunk, platformId, env, rates, scopedGender);
+      productsNew += added;
+      productsUpdated += chunk.length - added;
     }
 
     const queued = await queueEnrichment(env, platformId, coats);
     if (skipped) console.log(`Job ${jobId}: skipped ${skipped} non-coat listings, queued ${queued} detail reads`);
 
-    await finishJob(env, jobId, 'completed', products.length, productsNew, productsUpdated, errors, startedAt);
+    await finishJob(env, jobId, errors.length ? 'failed' : 'completed', products.length, productsNew, productsUpdated, errors, startedAt);
   } catch (error) {
+    if (retryTransient && ((error instanceof PlatformPausedError && error.reason === 'busy') || isTransientBrowserError(error))) {
+      // Queue retries re-enter via the pending guard. Workflow jobs instead
+      // consume the failed status and defer in their own durable step.
+      await env.DB.prepare("UPDATE scrape_jobs SET status='pending', error_message=? WHERE id=? AND status='running'")
+        .bind(errorMessage(error).slice(0, 300), jobId).run();
+      throw error;
+    }
     errors.push(errorMessage(error));
     await finishJob(env, jobId, 'failed', products.length, productsNew, productsUpdated, errors, startedAt);
   }
@@ -246,7 +267,7 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env):
 async function queueEnrichment(env: Env, platformId: string, products: ScrapedProduct[]): Promise<number> {
   // Vinted reads are queued only by maintenance, as one evenly spaced sequence;
   // parallel search jobs would each start their own burst.
-  if (platformId === 'vinted') return 0;
+  if (env.LOCAL_MODE || platformId === 'vinted') return 0;
   const candidates = products
     // Black suits are in scope (the Gigolo black suit); black coats are not read.
     .filter(product => !detectColor(product.title).isBlack || classifySuit(product.title) === true)
@@ -266,19 +287,33 @@ async function queueEnrichment(env: Env, platformId: string, products: ScrapedPr
   }
 
   const toQueue = ids.filter(id => !fresh.has(id)).slice(0, ENRICH_PER_JOB);
-  await enqueueEnrich(env, platformId, toQueue);
-  return toQueue.length;
+  return (await enqueueEnrich(env, platformId, toQueue)).length;
 }
 
 /**
  * Seconds between detail reads per platform. Vinted rate-limits bursts hard
  * (it served "You are rate limited" pages at 3–6 parallel reads), so its reads
- * are spread a minute apart; the others tolerate a faster pace.
+ * are spread three minutes apart; the others tolerate a faster pace.
  */
 const ENRICH_SPACING_SECONDS: Record<string, number> = { vinted: 180, grailed: 8, vestiaire: 5, ricardo: 6, tutti: 8 };
 
-export async function enqueueEnrich(env: Env, platformId: string | null, productIds: string[]): Promise<void> {
+export async function enqueueEnrich(env: Env, platformId: string | null, productIds: string[]): Promise<string[]> {
+  if (env.LOCAL_MODE) return [];
   const position: Record<string, number> = {};
+  const distinct = [...new Set(productIds)];
+  productIds = [];
+  // Atomic leases cover simultaneous card jobs and maintenance; a failed send
+  // becomes eligible again on the next six-hour run.
+  const cutoff = new Date(Date.now() - 5 * 3600_000).toISOString();
+  const claimed = new Date().toISOString();
+  for (let i = 0; i < distinct.length; i += 80) {
+    const ids = distinct.slice(i, i + 80);
+    const { results } = await env.DB.prepare(`UPDATE products SET enrich_queued_at = ?
+      WHERE id IN (${ids.map(() => '?').join(',')}) AND (enrich_queued_at IS NULL OR enrich_queued_at < ?)
+      RETURNING id`).bind(claimed, ...ids, cutoff).all<{ id: string }>();
+    const leased = new Set(results.map(r => r.id));
+    productIds.push(...ids.filter(id => leased.has(id)));
+  }
   for (let i = 0; i < productIds.length; i += 100) {
     const batch = productIds.slice(i, i + 100).map(productId => {
       const platform = platformId ?? productId.split(':')[0];
@@ -298,6 +333,7 @@ export async function enqueueEnrich(env: Env, platformId: string | null, product
     });
     if (batch.length) await env.SCRAPE_QUEUE.sendBatch(batch);
   }
+  return productIds;
 }
 
 /** Browser Run engines: the alternate `kitesurf` backend, or the default one. */
@@ -347,7 +383,7 @@ async function scrapeCards(env: Env, url: string, selector: string, engine: Brow
   const response = await env.BROWSER.quickAction('scrape', {
     ...engineOption(engine),
     url,
-    elements: [{ selector }],
+    elements: [{ selector }, { selector: 'title, h1' }],
     userAgent: USER_AGENT,
     viewport: { width: 1440, height: 1200 },
     // Category/shop pages (Grailed /shop, Vestiaire /men-clothing/coats/) render
@@ -365,7 +401,12 @@ async function scrapeCards(env: Env, url: string, selector: string, engine: Brow
     throw new Error(`Browser Rendering HTTP ${response.status}: ${body}`);
   }
   const payload = await response.json<BrowserScrapeResponse>();
-  return payload.result?.[0]?.results ?? [];
+  const cards = payload.result?.[0]?.results ?? [];
+  if (!cards.length) {
+    const heading = payload.result?.[1]?.results?.map(el => el.text).join(' ') ?? '';
+    if (BLOCK_PATTERN.test(heading)) throw new BlockedError(heading.slice(0, 120));
+  }
+  return cards;
 }
 
 async function extractListingsWithAi(
@@ -425,8 +466,8 @@ function buildSearchUrl(platform: PlatformRow, query: string, page: number, temp
   return url.toString();
 }
 
-export function parseListingCard(card: BrowserElement, platform: PlatformRow): ScrapedProduct | null {
-  const html = card.html;
+export function parseListingCard(card: BrowserElement, platform: PlatformRow, searchUrl?: string): ScrapedProduct | null {
+  const html = card.html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
   let title = '';
   let brand: string | null = null;
   let priceText = '';
@@ -435,7 +476,8 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
   let sizeField = '';
   let sellerLocation = '';
   let description: string | null = null;
-  const href = attribute(card, 'href') || extractHref(html);
+  let href = attribute(card, 'href') || extractHref(html);
+  let baseUrl = platform.base_url;
 
   if (platform.id === 'vestiaire') {
     brand = cleanText(extractByAttribute(html, 'data-cy', 'productCard__text__brand'));
@@ -460,16 +502,24 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
     priceText = cleanText(extractByAttribute(html, 'data-testid', 'Current'));
     originalPriceText = cleanText(extractByAttribute(html, 'data-testid', 'Original'));
   } else if (platform.id === 'vinted') {
-    // The visible title is frequently just the brand. Vinted's image alt text
-    // contains the complete listing title followed by structured metadata.
-    const alt = extractImageAlt(html);
-    title = cleanText(alt.split(/,\s*(?:Brand|Condition|Size):/i)[0])
-      || cleanText(extractAttributeEnding(html, 'data-testid', '--description-title'));
-    brand = cleanText(alt.match(/,\s*Brand:\s*([^,]+)/i)?.[1] || '') || null;
+    // Relative item links belong to the storefront that served the card.
+    // Promoted cards can also contain a profile link before the item.
+    if (searchUrl) {
+      baseUrl = new URL(searchUrl).origin;
+      if (!isVintedOrigin(baseUrl)) return null;
+    }
+    href = html.match(/<a\b[^>]*\shref=["']([^"']*\/items\/\d+[^"']*)["']/i)?.[1] || href;
+    // Some translations leave the image alt empty and put the full
+    // description on its wrapper. The visible heading is only the brand.
+    const metadata = cleanText(html.match(/<div\b[^>]*\stitle=(["'])(.*?)\1/i)?.[2]
+      || html.match(/<img\b[^>]*\salt=(["'])(.*?)\1/i)?.[2] || '');
+    const heading = cleanText(extractAttributeEnding(html, 'data-testid', '--description-title'));
+    title = metadata.split(/,\s*(?:brand|marque|marca|marke|condition|état|estado|condizioni|zustand|size|taille|talla|taglia|größe)\s*:/i)[0] || heading;
+    brand = metadata.match(/,\s*(?:brand|marque|marca|marke)\s*:\s*([^,]+)/i)?.[1]?.trim() || heading || null;
     priceText = cleanText(extractAttributeEnding(html, 'data-testid', '--price-text'));
-    const subtitle = cleanText(extractAttributeEnding(html, 'data-testid', '--description-subtitle'));
-    sizeField = alt.match(/,\s*Size:\s*([^,]+)/i)?.[1]?.trim() || subtitle;
-    condition = subtitle.split('·').slice(1).join('·').trim();
+    const [size, ...rest] = cleanText(extractAttributeEnding(html, 'data-testid', '--description-subtitle')).split('·');
+    sizeField = metadata.match(/,\s*(?:size|taille|talla|taglia|größe)\s*:\s*([^,]+)/i)?.[1]?.trim() || size.trim();
+    condition = rest.join('·').trim();
   } else if (platform.id === 'ricardo') {
     // Card = the listing anchor. Text: "<title> | Grösse M | <brand> 80.00 (1 Gebot) 129.00 Sofort kaufen …"
     const fields = parseRicardoCard(card.text || cleanText(html));
@@ -506,7 +556,7 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
   if (!title || !href) return null;
   let url: URL;
   try {
-    url = new URL(decodeEntities(href), platform.base_url);
+    url = new URL(decodeEntities(href), baseUrl);
   } catch {
     return null;
   }
@@ -515,7 +565,8 @@ export function parseListingCard(card: BrowserElement, platform: PlatformRow): S
   url.search = '';
   // Some result pages mix in other sites' listings (tutti shows ricardo ads); skip them.
   const host = (value: string) => value.replace(/^www\./, '');
-  if (host(url.hostname) !== host(new URL(platform.base_url).hostname)) return null;
+  if (url.protocol !== 'https:' || host(url.hostname) !== host(new URL(baseUrl).hostname)) return null;
+  if (platform.id === 'vinted' && (url.port || url.username || url.password || !/^\/items\/\d+\b/.test(url.pathname))) return null;
 
   const image = LISTING_IMAGE_HOSTS[platform.id] ? extractListingImageSrc(html, LISTING_IMAGE_HOSTS[platform.id]) : extractImage(html);
   return {
@@ -681,8 +732,8 @@ function isPlaceholderListing(product: ScrapedProduct): boolean {
 function dedupeProducts(products: ScrapedProduct[]): ScrapedProduct[] {
   const seen = new Set<string>();
   return products.filter(product => {
-    if (seen.has(product.url)) return false;
-    seen.add(product.url);
+    if (seen.has(product.externalId)) return false;
+    seen.add(product.externalId);
     return true;
   });
 }
@@ -700,19 +751,169 @@ async function recordPrice(env: Env, productId: string, cents: number | null, cu
     .run();
 }
 
-async function saveProduct(
+/** Reconcile listing data without ever using a correction as a seller claim. */
+export function updateEvidence(previous: Record<string, unknown> | null, changes: Record<string, unknown>, rawSize?: string | null, source?: ScrapedProduct['source']) {
+  const updated: Record<string, unknown> = { ...previous, ...changes };
+  // A card can reach a legacy suit before maintenance. Rebuild its fit from
+  // actual seller evidence on either path, then reapply any photographed size.
+  if (previous && !previous.seller_facts && updated.garment === 'suit' && (!source || source === 'card')) {
+    const title = String(updated.title);
+    const description = String(updated.description ?? '');
+    const fit = listingFit(rawSize, title, description);
+    if (fit.eu) changes.size_eu = fit.eu;
+    changes.size_length = fit.length;
+    changes.length_cm = changes.size_measured_length_cm = parseExplicitLength(title + ' ' + description);
+  }
+  const seller = previous ? sellerFacts(previous) : sellerFacts(changes);
+  for (const key of Object.keys(seller)) {
+    if (key in changes) seller[key] = changes[key];
+  }
+  if (rawSize || source === 'inventory') seller.raw_size = rawSize ?? null;
+  if (source && (source !== 'card' || !updated.enriched_at)) seller.source = source;
+  // Pre-migration enrichment included failed reads. A new successful
+  // inspection is required before calling these listings checked.
+  else if (!seller.source) seller.source = previous?.enriched_at ? 'legacy' : 'card';
+  changes.seller_facts = JSON.stringify(seller);
+  const changedGallery = previous && changes.image_urls && changes.image_urls !== previous.image_urls
+    && JSON.stringify(parseStoredPhotos(String(changes.image_urls)).map(photoIdentity)) !==
+      JSON.stringify(parseStoredPhotos(String(previous.image_urls)).map(photoIdentity));
+  const text = [updated.title, updated.description].join(' ');
+  if (changedGallery) {
+    // Never reuse the previous photo at the same numeric index.
+    for (const key of ['stored_photos', 'photos_stored_at', 'visual_facts', 'visual_checked_at',
+      'photo_length', 'photo_length_checked_at', 'style_checked_at', 'label_checked_at', 'label_facts',
+      'label_corrections', 'hidden_gem_score', 'hidden_gem_reasons', 'label_status', 'label_origin',
+      'rl_line', 'rl_fit']) changes[key] = null;
+    // A refresh must not retain photo-only style verdicts.
+    Object.assign(changes, { closure: null, style_source: null, working_cuffs: null, belted: null });
+    Object.assign(changes, { gallery_version: Number(previous.gallery_version ?? 0) + 1,
+      label_failures: 0, milano_vice: 0, vicuna_hidden: 0, label_origin_of_usa_fabric: 0 });
+    for (const [key, value] of Object.entries(seller)) {
+      if (['brand','gender','size_eu','size_length'].includes(key) || MATERIAL_KEYS.some(k => key === `material_${k}_pct`)) {
+        changes[key] = value;
+      }
+    }
+  }
+  const facts = !changedGallery && previous?.label_facts ? JSON.parse(String(previous.label_facts)) : null;
+  if (facts?.photos?.length) {
+    // Preserve the photo read but recompute the discrepancy against current
+    // seller facts, even when a seller corrects their own mistake.
+    updated.seller_facts = changes.seller_facts;
+    const result = reconcileLabel(updated as LabelRow, facts);
+    Object.assign(changes, result.updates, { label_checked_at: previous?.label_checked_at,
+      review_reason: previous?.review_reason ?? null });
+  } else {
+    const brand = listingBrand(seller.brand as string | null, String(updated.title));
+    if (brand !== updated.brand || changedGallery) changes.brand = brand;
+  }
+  // Extract text evidence at ingestion and once for legacy rows, rather
+  // than shipping every live description out of D1 on every cron run.
+  if (changedGallery || !previous?.seller_facts || updated.title !== previous.title || updated.description !== previous.description) {
+    const [style] = styleFromText([{ id: String(updated.id), title: text, description: null, closure: null, belted: null }]);
+    if (style?.workingCuffs != null) changes.working_cuffs = style.workingCuffs;
+    if (style?.belted != null) changes.belted = style.belted;
+    if (style?.closure || previous?.style_source === 'text') {
+      changes.closure = style?.closure ?? null;
+      changes.style_source = style?.closure ? 'text' : null;
+    }
+    const fur = detectFur(text);
+    if (changedGallery || (updated.fur_collar == null && updated.fur_lining == null && (fur.collar || fur.lining))) {
+      Object.assign(changes, { fur_collar: fur.collar ? 1 : null, fur_lining: fur.lining ? 1 : null, fur_kind: fur.kind });
+    }
+  }
+  const set = suitSet(text);
+  const isSuit = classifySuit(text) === true && !classifyCoat(String(updated.title)) && !updated.is_fabric;
+  changes.suit_set = set === 'complete' && !isSuit ? 'unknown' : set;
+  if (set === 'complete' && isSuit) {
+    changes.garment = 'suit';
+    changes.is_coat = 0;
+  }
+  changes.armani_date = JSON.stringify(dateArmani([text, seller.brand].join(' '), facts, String(updated.url)));
+  if (changedGallery || (!facts?.photos?.length && !previous?.label_status)) {
+    changes.review_reason = !changedGallery && previous?.review_reason === 'Legacy label needs a photo check'
+      ? previous.review_reason : reviewLead(text, Number(updated.price_chf_cents) || null);
+  }
+  // A changed group must not inherit another line's median until maintenance.
+  if (previous?.comparable_cents && (changedGallery ||
+    ['brand', 'gender', 'condition', 'garment', 'suit_set', 'title', 'description', 'is_coat', 'is_fabric', 'is_active', 'is_sold']
+      .some(k => k in changes && changes[k] !== previous[k]))) {
+    changes.comparable_cents = changes.comparable_count = null;
+  }
+  if (changedGallery || (previous && (updated.title !== previous.title || updated.description !== previous.description))) {
+    changes.embedded_at = null;
+  }
+}
+
+export async function saveProduct(
   product: ScrapedProduct,
   platformId: string,
   env: Env,
   rates: Record<string, number>,
   scopedGender: Gender | null = null,
 ): Promise<'new' | 'updated'> {
-  const id = generateProductId(platformId, product.externalId);
+  return await saveProducts([product], platformId, env, rates, scopedGender) ? 'new' : 'updated';
+}
+
+type StoredListing = { id: string; enriched_at: string | null } & Record<string, unknown>;
+
+async function saveProducts(
+  products: ScrapedProduct[], platformId: string, env: Env, rates: Record<string, number>, scopedGender: Gender | null,
+): Promise<number> {
+  const ids = products.map(p => generateProductId(platformId, p.externalId));
+  const rows = await env.DB.prepare('SELECT * FROM products WHERE id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(ids)).all<StoredListing>();
+  const previous = new Map(rows.results.map(row => [row.id, row]));
+  const writes = [];
+  const changed = [];
+  for (const [i, product] of products.entries()) {
+    const id = ids[i];
+    const existing = previous.get(id) ?? null;
+    const row = listingFields(product, id, platformId, existing, rates, scopedGender);
+    const columns = Object.keys(row).filter(key => key !== 'id');
+    if (existing) {
+      writes.push(env.DB.prepare(`UPDATE products SET ${columns.map(k => k + ' = ?').join(', ')} WHERE id = ?`)
+        .bind(...columns.map(k => row[k]), id));
+    } else {
+      writes.push(env.DB.prepare(`INSERT INTO products (id, ${columns.join(', ')}) VALUES (?, ${columns.map(() => '?').join(', ')})`)
+        .bind(id, ...columns.map(k => row[k])));
+    }
+    const cents = row.price_current_cents;
+    const priceChanged = typeof cents === 'number' &&
+      (cents !== existing?.price_current_cents || existing?.price_currency !== row.price_currency);
+    if (priceChanged) {
+      writes.push(env.DB.prepare('INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at) VALUES (?, ?, ?, ?, ?)')
+        .bind(crypto.randomUUID(), id, cents, row.price_currency, row.scraped_at));
+      if (existing?.price_current_cents) track(env, 'price_change', platformId,
+        { productId: id, value: cents - Number(existing.price_current_cents), note: String(row.price_currency) });
+    }
+    if (!existing || priceChanged || ['is_active', 'is_sold', 'size_eu', 'size_length', 'suit_set', 'closure',
+      'brand', 'gender', 'garment', 'length_cm', 'review_reason', 'condition', ...MATERIAL_KEYS.map(k => 'material_' + k + '_pct')]
+      .some(k => k in row && row[k] !== existing[k])) {
+      changed.push({ id, previousPriceChfCents: (existing?.price_chf_cents as number | null) ?? null, wasSold: Boolean(existing?.is_sold) });
+    }
+  }
+  await env.DB.batch(writes);
+  await evaluateBatchAlerts(env, changed);
+  return products.length - previous.size;
+}
+
+function listingFit(field: string | null | undefined, title: string, description?: string | null) {
+  const raw = field?.trim() ?? '';
+  const fit = tailoringSize(raw) ?? tailoringSize(title) ?? tailoringSize(description ?? '');
+  const fieldSize = parseSizeField(raw);
+  // "Size: 44" beside "44L" repeats the US chest. An explicit "IT 44"
+  // instead names a different size; never graft the 44L suffix onto it.
+  const repeatedChest = fit?.us && /^\d{2}$/.test(raw) && Number(raw) + 10 === Number(fit.eu);
+  const eu = fieldSize && /\d/.test(raw) && !repeatedChest ? fieldSize
+    : fit?.eu ?? parseExplicitEuSize(title) ?? fieldSize;
+  return { eu, length: fit && fit.eu === eu ? fit.length : null };
+}
+
+function listingFields(
+  product: ScrapedProduct, id: string, platformId: string, existing: StoredListing | null,
+  rates: Record<string, number>, scopedGender: Gender | null,
+) {
   const now = new Date().toISOString();
-  const existing = await env.DB.prepare(`SELECT id, enriched_at, title, brand, description, color_primary, size_eu,
-      length_cm, condition, seller_location, image_urls, thumbnail_url FROM products WHERE id = ?`)
-    .bind(id)
-    .first<{ id: string; enriched_at: string | null } & Record<string, unknown>>();
   const text = `${product.title} ${product.description || ''}`;
   const materials = extractMaterials(text);
   const color = detectColor(text);
@@ -722,7 +923,7 @@ async function saveProduct(
   const currency = price?.currency || 'EUR';
   const originalCents = originalPrice?.current ?? currentCents;
   const images = product.images.filter(Boolean);
-  const sizeEu = parseSizeField(product.sizeField) ?? parseExplicitEuSize(product.title);
+  const { eu: sizeEu, length: sizeLength } = listingFit(product.sizeField, product.title, product.description);
   // Card descriptions (ricardo, tutti) often state the length.
   const length = parseExplicitLength(text);
   const brand = normaliseBrand(product.brand);
@@ -732,7 +933,6 @@ async function saveProduct(
   // Suits are their own garment category (is_coat stays 0 for them); the
   // tailoring length suffix (42L, 52 Long…) is kept beside the EU size.
   const garment = !isFabric(product.title) && classifySuit(product.title) === true && classifyCoat(product.title) !== true ? 'suit' : 'coat';
-  const sizeLength = parseLengthSuffix(`${product.sizeField || ''} ${product.title}`);
 
   const row: Record<string, unknown> = {
     id,
@@ -748,7 +948,7 @@ async function saveProduct(
     color_hex: color.hex,
     is_black: color.isBlack ? 1 : 0,
     is_coat: (() => {
-      if (isFabric(product.title)) return 0;
+      if (garment === 'suit' || isFabric(product.title)) return 0;
       const coat = classifyCoat(product.title);
       return coat === null ? null : coat ? 1 : 0;
     })(),
@@ -773,7 +973,8 @@ async function saveProduct(
     listed_at: product.listedAt || now,
     scraped_at: now,
     last_seen_at: now,
-    is_active: 1,
+    is_active: product.available === false ? 0 : 1,
+    ...(product.available !== undefined ? { is_sold: product.available ? 0 : 1, enriched_at: now } : {}),
     color_score: color.isBlack ? 0 : 1,
   };
   for (const key of MATERIAL_KEYS) row[`material_${key}_pct`] = materials[key] ?? 0;
@@ -782,7 +983,10 @@ async function saveProduct(
     // Seeing the card again proves the listing is still up; it must not
     // overwrite facts read from the detail page with thinner card guesses.
     delete row.listed_at;
-    if (existing.enriched_at) {
+    if (!currentCents) {
+      for (const k of ['price_current_cents', 'price_original_cents', 'price_chf_cents', 'price_currency', 'discount_pct']) delete row[k];
+    }
+    if (existing.enriched_at && product.available === undefined) {
       // Detail-page facts win; the card only fills fields the page left empty.
       const fillable: Record<string, string[]> = {
         brand: ['brand'],
@@ -800,35 +1004,35 @@ async function saveProduct(
         const gap = existing[stored] === null || existing[stored] === undefined || existing[stored] === '[]';
         if (!gap || row[keys[0]] === null || row[keys[0]] === undefined) for (const key of keys) delete row[key];
       }
+      // A card is a partial view. A changed cover requires a new detail read.
+      if (images[0] && existing.thumbnail_url && images[0] !== existing.thumbnail_url
+        && !parseStoredPhotos(String(existing.image_urls)).some(url => photoIdentity(url) === photoIdentity(images[0]))) {
+        row.image_urls = JSON.stringify(images);
+        row.thumbnail_url = images[0];
+        row.enriched_at = null;
+        row.enrich_queued_at = null;
+      }
       delete row.title;
       delete row.is_coat;
       delete row.garment;
       for (const key of MATERIAL_KEYS) delete row[`material_${key}_pct`];
       // Gender/cut from the card only fill gaps; they never erase detail-page facts.
-      if (gender === null) delete row.gender;
-      if (cut === null) delete row.cut;
+      if (gender === null || existing.gender) delete row.gender;
+      if (cut === null || existing.cut) delete row.cut;
+      if (existing.size_eu && existing.size_eu !== sizeEu) delete row.size_length;
+      if (existing.is_sold) delete row.is_active;
     } else {
-      for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
-      if (images.length === 0) delete row.image_urls;
+      if (product.available === undefined) {
+        for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
+        if (sizeEu && sizeEu !== existing.size_eu && !sizeLength) row.size_length = null;
+      }
+      if (images.length === 0 && product.available === undefined) delete row.image_urls;
     }
   }
 
-  if (existing) {
-    // A plain UPDATE: an upsert would fail SQLite's NOT NULL check on the insert
-    // half when detail-page facts (title…) are deliberately left out above.
-    const updates = Object.keys(row).filter(key => key !== 'id');
-    await env.DB.prepare(`UPDATE products SET ${updates.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
-      .bind(...updates.map(key => row[key]), id)
-      .run();
-  } else {
-    const columns = Object.keys(row);
-    await env.DB.prepare(`INSERT INTO products (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
-      .bind(...Object.values(row))
-      .run();
-  }
-
-  await recordPrice(env, id, currentCents, currency);
-  return existing ? 'updated' : 'new';
+  updateEvidence(existing, row, existing?.enriched_at && product.available === undefined ? null : product.sizeField,
+    product.source ?? (product.available === undefined ? 'card' : 'inventory'));
+  return row;
 }
 
 async function scrapeDetailListing(
@@ -839,7 +1043,7 @@ async function scrapeDetailListing(
 ): Promise<'new' | 'updated'> {
   const url = new URL(productUrl);
   const expectedHost = new URL(platform.base_url).hostname.replace(/^www\./, '');
-  if (!url.hostname.endsWith(expectedHost)) {
+  if (url.protocol !== 'https:' || url.hostname.replace(/^www\./, '') !== expectedHost) {
     throw new Error(`Detail URL does not belong to ${platform.name}`);
   }
   url.search = '';
@@ -855,12 +1059,14 @@ async function scrapeDetailListing(
     title: slug || 'Coat',
     images: [],
   };
-  const result = await saveProduct(product, platform.id, env, rates);
   const productId = generateProductId(platform.id, product.externalId);
+  // A slug is not new seller evidence. Re-check existing listings in place.
+  const known = await env.DB.prepare('SELECT 1 FROM products WHERE id = ?').bind(productId).first();
+  const result = known ? 'updated' : await saveProduct(product, platform.id, env, rates);
   try {
     await enrichProduct(env, productId, { throwOnFailure: true, rates });
   } catch (error) {
-    await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(productId).run();
+    if (!known) await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(productId).run();
     throw error;
   }
   return result;
@@ -869,6 +1075,57 @@ async function scrapeDetailListing(
 interface DetailPage {
   text: string;
   html: string;
+  jsonLd: string[];
+}
+
+/** Use the listing's own structured offer, never a related item or a search snippet. */
+export function structuredDetail(
+  row: ProductForEnrichment & Record<string, unknown>, blocks: string[], gallery: string[], size: string,
+): ScrapedProduct | null {
+  const listing = new URL(row.url);
+  const products = blocks.flatMap(block => {
+    try {
+      const root = JSON.parse(block);
+      return [root?.['@graph'] ?? root].flat().filter(p => p?.['@type'] === 'Product');
+    } catch { return []; }
+  });
+  const matching = products.filter(p => {
+    const links = [p.url, ...[p.offers].flat().map(o => o?.url)].filter(Boolean);
+    if (!links.length) return products.length === 1 && p.name?.trim?.().toLowerCase() === row.title.trim().toLowerCase();
+    return links.every(link => {
+      try {
+        const url = new URL(link, listing);
+        return url.origin === listing.origin && (url.pathname === listing.pathname ||
+          (row.platform_id === 'vinted' && url.pathname.match(/^\/items\/(\d+)\b/)?.[1] === row.external_id));
+      } catch { return false; }
+    });
+  });
+  if (matching.length !== 1) return null;
+  const p = matching[0];
+  const offers = [p.offers].flat();
+  if (offers.length !== 1 || typeof p.name !== 'string' || !p.name.trim()) return null;
+  const offer = offers[0];
+  const stock = String(offer?.availability ?? '').split('/').pop()!;
+  if (!['InStock', 'OutOfStock', 'SoldOut', 'Discontinued'].includes(stock)) return null;
+  const images = new Map<string, string>();
+  for (const image of [...[p.image].flat(), ...gallery]) {
+    const url = typeof image === 'string' ? image : image?.url;
+    if (typeof url === 'string' && url.startsWith('https://')) images.set(photoIdentity(url), url);
+  }
+  const seller = sellerFacts(row);
+  const sizeField = size.replace(/^(?:size|taille|talla|taglia|größe)\s*:?\s*/i, '') || p.size || seller.raw_size;
+  const brand = p.brand?.name ?? (typeof p.brand === 'string' ? p.brand : seller.brand);
+  return {
+    source: 'detail', title: p.name, externalId: row.external_id, url: row.url,
+    description: String(p.description || row.description || '').slice(0, 10000),
+    brand: typeof brand === 'string' ? brand : null,
+    priceText: /^(?:CHF|EUR|USD|GBP|JPY|AUD|CAD|SEK|NOK|DKK|PLN|CZK)$/.test(offer.priceCurrency) && Number(offer.price) > 0
+      ? offer.priceCurrency + ' ' + offer.price : null,
+    condition: row.condition as string | null, sellerLocation: row.seller_location as string | null,
+    sizeField: sizeField ? String(sizeField) : null,
+    images: images.size ? [...images.values()].slice(0, 16) : storedImages(row),
+    available: stock === 'InStock',
+  };
 }
 
 const BLOCK_PATTERN = /you are rate limited|too many requests|access denied|verify (?:that )?you are (?:a )?human|are you a robot|captcha|just a moment\.\.\.|unusual traffic|request blocked|attention required/i;
@@ -892,7 +1149,7 @@ async function fetchDetailPage(env: Env, url: string, engine: BrowserEngine = 'k
   const response = await env.BROWSER.quickAction('scrape', {
     ...engineOption(engine),
     url,
-    elements: [{ selector: 'body' }],
+    elements: [{ selector: 'body' }, { selector: 'script[type="application/ld+json"]' }],
     userAgent: USER_AGENT,
     viewport: { width: 1440, height: 1200 },
     gotoOptions: { waitUntil: 'domcontentloaded', timeout: 60000 },
@@ -907,8 +1164,10 @@ async function fetchDetailPage(env: Env, url: string, engine: BrowserEngine = 'k
   if (!body?.text) throw new Error('Browser returned no detail-page text');
   if (isBlockedPage(body.text)) throw new BlockedError(body.text.slice(0, 120).replace(/\s+/g, ' '));
   // Recommendations below the listing are not facts about this product.
-  const text = body.text.split(/\n(?:You may also like|Similar items|Shop and sell safely|More from this seller|Member's items)/i)[0];
-  return { text, html: body.html || '' };
+  const text = body.text.split(/\n(?:You may also like|Similar items|Shop and sell safely|Grailed Purchase Protection\s*\n|More from this seller|Member's items)/i)[0];
+  const html = (body.html || '').split(/(?:>\s*(?:You may also like|Similar items|More from this seller|Member's items|Related products|Recommendations|Articles similaires|Das könnte dir auch gefallen)\b|<product-recommendations\b|data-testid=["'](?:similar-items|recommended))/i)[0];
+  const jsonLd = (payload.result?.[1]?.results ?? []).map(block => block.text || block.html);
+  return { text, html, jsonLd };
 }
 
 interface ProductForEnrichment {
@@ -942,10 +1201,10 @@ export async function enrichProduct(
   productId: string,
   options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
 ): Promise<void> {
-  const product = await env.DB.prepare(`SELECT id, platform_id, url, title, external_id, price_chf_cents, is_sold, price_current_cents, last_seen_at,
-      is_coat, gender, cut, length_cm, is_black, color_primary, image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?`)
+  if (env.LOCAL_MODE) throw new Error('Cloud browser is disabled in local mode');
+  const product = await env.DB.prepare('SELECT * FROM products WHERE id = ?')
     .bind(productId)
-    .first<ProductForEnrichment>();
+    .first<ProductForEnrichment & Record<string, unknown>>();
   if (!product) return;
   const now = new Date().toISOString();
 
@@ -964,8 +1223,8 @@ export async function enrichProduct(
       console.warn(`Blocked by ${product.platform_id} on ${productId}: ${error.message}`);
     } else {
       track(env, 'page_error', product.platform_id, { productId, note: errorMessage(error) });
-      // Mark as attempted so a broken page is not re-queued every run.
-      await env.DB.prepare('UPDATE products SET enriched_at = ? WHERE id = ?').bind(now, productId).run();
+      // An attempted read is not evidence of inventory. The lease paces retries.
+      await env.DB.prepare('UPDATE products SET enrich_queued_at = ? WHERE id = ?').bind(now, productId).run();
       console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
     }
     if (options.throwOnFailure) throw error;
@@ -990,6 +1249,19 @@ export async function enrichProduct(
   // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
   const heading = h1 && !/^(?:(?:men'?s|women'?s)\s+)?(?:coats?|jackets?|outerwear|clothing)(?:\s+for\s+(?:men|women))?$/i.test(h1) ? h1 : '';
   const title = heading || product.title;
+  // Use the same public stock and garment evidence as the free scanner.
+  // One browser visit; no text-model request for a structured Vinted offer.
+  if (platformId === 'vinted' && page.jsonLd.length) {
+    const size = cleanText(extractByAttribute(html, 'data-testid', 'item-attributes-size'));
+    const detail = structuredDetail(product, page.jsonLd, extractDetailImages(html, product.external_id, platformId, heading), size);
+    if (detail) {
+      await saveProduct(detail, platformId, env, rates, product.gender as Gender | null);
+      return;
+    }
+  }
+  const images = extractDetailImages(html, product.external_id, platformId, heading);
+  const hasFields = /(?:^|\n)\s*(?:description|brand|designer|condition|taglia|taille|size|grösse|material)\s*[:\n]/i.test(text);
+  if ((!heading && !images.length) || (!hasFields && !images.length)) throw new Error('No listing details found');
   const facts = await extractListingFacts(env, title, text, productId);
 
   const updates: Record<string, unknown> = { scraped_at: now, enriched_at: now };
@@ -1004,10 +1276,13 @@ export async function enrichProduct(
   const titleCoat = classifyCoat(String(updates.title ?? product.title));
   const isCoat = facts?.is_coat ?? titleCoat;
   if (isCoat !== null) updates.is_coat = isCoat ? 1 : 0;
-  if (classifySuit(String(updates.title ?? product.title)) === true && titleCoat !== true) updates.garment = 'suit';
+  if (classifySuit(title) === true && titleCoat !== true) {
+    updates.garment = 'suit';
+    updates.is_coat = 0;
+  }
 
   // Composition: labelled "Composition: …" first, then the AI, then the description.
-  const description = text.match(/\bDESCRIPTION\b\s*([\s\S]*?)(?:\bRead more\b|\bDETAILS\b)/i)?.[1]?.trim() || null;
+  const description = text.match(/\bDESCRIPTION\b\s*([\s\S]*?)(?:\bRead more\b|\bDETAILS\b|$)/i)?.[1]?.trim() || null;
   const labelledComposition = labeledValue(text, 'Material|Materials|Composition|Fabric');
   const aiComposition = facts?.composition.length ? compositionToText(facts.composition) : '';
   const compositionSource = labelledComposition || aiComposition || description || '';
@@ -1032,16 +1307,17 @@ export async function enrichProduct(
   }
 
   // Size: explicit labelled size on the page, else the AI's EU size.
-  const labelledSize = labeledValue(text, 'Size|Taille|Taglia|Größe');
-  const size = (labelledSize ? parseSizeField(labelledSize) : null)
-    ?? parseExplicitEuSize(text.slice(0, 3000))
-    ?? validEuSize(facts?.size_eu);
+  const labelledSize = labeledValue(text, 'Size(?![ \\t]+(?:Type|Guide|Chart)\\b)|Taille|Taglia|Größe');
+  const suitListing = (updates.garment ?? product.garment) === 'suit' || classifySuit(title + ' ' + description) === true;
+  const fit = listingFit(labelledSize, title, description);
+  const size = fit.eu ?? parseExplicitEuSize(suitListing ? title + ' ' + (description ?? '') : text.slice(0, 3000))
+    ?? (suitListing ? null : validEuSize(facts?.size_eu));
   if (size) updates.size_eu = size;
-  const sizeLength = parseLengthSuffix(`${labelledSize || ''} ${text.slice(0, 3000)}`);
-  if (sizeLength) updates.size_length = sizeLength;
+  if (fit.length) updates.size_length = fit.length;
+  else if (size && (labelledSize || size !== product.size_eu)) updates.size_length = null;
 
   // Length: explicit measurement only.
-  const length = parseExplicitLength(text) ?? validLength(facts?.length_cm);
+  const length = parseExplicitLength(text) ?? (suitListing ? null : validLength(facts?.length_cm));
   if (length !== null) {
     updates.length_cm = length;
     updates.size_measured_length_cm = length;
@@ -1061,8 +1337,14 @@ export async function enrichProduct(
   // The AI's "sold" only counts when the page actually talks about availability.
   const unavailable = /(?:^|\n)\s*Removed!|\bSold at\b|\bno longer available\b|\bVariant sold out or unavailable\b|\bSold out\b|\bThis item (?:is|has been) sold\b/i.test(text)
     || (facts?.sold === true && /\b(?:sold|reserved|unavailable|removed|verkauft|vendu|venduto)\b/i.test(text));
-  updates.is_sold = unavailable ? 1 : 0;
-  updates.is_active = unavailable ? 0 : 1;
+  // A readable description alone does not establish availability. Never
+  // reopen a retired item or promote it to checked inventory on that basis.
+  const inStock = /(?:^|\n)\s*(?:in stock|buy now|add to (?:cart|bag|basket)|place bid|sofort kaufen|jetzt kaufen|acheter maintenant|ajouter au panier|compra ora)\s*(?:\n|$)/i.test(text)
+    && !(platformId === 'vinted' && page.jsonLd.some(block => /"Product"/.test(block)));
+  if (unavailable || inStock) {
+    updates.is_sold = unavailable ? 1 : 0;
+    updates.is_active = unavailable ? 0 : 1;
+  }
 
   // Price. Search cards carry a clearly labelled price and refresh it on every
   // scrape, so a recent card price always wins: generic "last number on the
@@ -1098,7 +1380,6 @@ export async function enrichProduct(
     }
   }
 
-  const images = extractDetailImages(html, product.external_id, platformId, heading);
   if (images.length > 0) {
     updates.image_urls = JSON.stringify(images);
     updates.thumbnail_url = images[0];
@@ -1107,7 +1388,7 @@ export async function enrichProduct(
   // Photo check: only for listings that still look like a match, and only to
   // catch short garments / fill a missing colour (see cutFromVisual).
   const merged = <T>(key: string, stored: T): T => (key in updates ? updates[key] as T : stored);
-  const stillCandidate = merged<number | null>('is_coat', product.is_coat) !== 0
+  const stillCandidate = !unavailable && !suitListing && merged<number | null>('is_coat', product.is_coat) !== 0
     && merged<string | null>('gender', product.gender) !== 'women'
     && merged<string | null>('cut', product.cut) !== 'short'
     && merged<number | null>('length_cm', product.length_cm) === null
@@ -1115,8 +1396,8 @@ export async function enrichProduct(
   if (stillCandidate) {
     const photoUrls = images.length > 0 ? images : storedImages(product);
     // A candidate's photos are kept in R2 (thumbnails survive expiry/hotlink blocks).
-    let stored = parseStoredPhotos(product.stored_photos);
-    if (stored.length === 0 && photoUrls.length > 0) stored = await storePhotos(env, productId, photoUrls);
+    let stored = updates.image_urls && product.image_urls !== updates.image_urls ? [] : parseStoredPhotos(product.stored_photos);
+    if (!updates.image_urls && stored.length === 0 && photoUrls.length > 0) stored = await storePhotos(env, productId, photoUrls, Number(product.gallery_version));
     const preloaded = stored.length > 0 ? await storedPhotoDataUris(env, stored).catch(() => []) : [];
     const visual = photoUrls.length > 0 || preloaded.length > 0
       ? await visualCheck(env, photoUrls, String(updates.title ?? product.title), productId, preloaded)
@@ -1145,6 +1426,7 @@ export async function enrichProduct(
     }
   }
 
+  updateEvidence(product, updates, labelledSize, inStock || unavailable ? 'detail' : 'unverified');
   const keys = Object.keys(updates);
   await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
     .bind(...Object.values(updates), productId)
@@ -1179,8 +1461,9 @@ function extractDetailImages(html: string, externalId: string, platformId: strin
     if (!/^https?:\/\//.test(url)) continue;
     if (platformId === 'vestiaire') {
       if (url.includes('images.vestiairecollective.com') && url.includes(externalId)) urls.add(url);
-    } else if (platformId === 'vinted' && /images\d*\.vinted\.net/.test(url)) {
-      urls.add(url);
+    } else if (platformId === 'vinted' && /^https:\/\/images\d*\.vinted\.net\//.test(url)) {
+      // Avatars and recommended items use the same CDN as listing photos.
+      if (/data-testid=["']item-photo-\d+/i.test(tag)) urls.add(url);
     } else if (platformId === 'grailed' && url.includes('media-assets.grailed.com')) {
       urls.add(url);
     } else if (platformId === 'ricardo' && url.includes('img.ricardostatic.ch/images/')) {

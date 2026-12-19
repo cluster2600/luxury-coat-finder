@@ -57,7 +57,7 @@ export const Alerts = () => {
       <div className="mb-8 flex items-end justify-between gap-4">
         <div>
           <h1 className="mb-2 font-serif text-3xl font-bold text-luxury-900">Alerts</h1>
-          <p className="text-luxury-500">New coats that match your preferences, price drops and sold items on your saved list.</p>
+          <p className="text-luxury-500">New matches for coats and suits, price drops and sold items on your saved list.</p>
         </div>
         {owner.authenticated && unread > 0 && (
           <Button variant="outline" size="sm" onClick={markAllRead} loading={marking} className="shrink-0 gap-2">
@@ -87,7 +87,9 @@ export const Alerts = () => {
       {owner.authenticated && alerts.length > 0 && (
         <ul className="space-y-3" role="list">
           {alerts.map(alert => {
-            const kind = KIND[alert.kind] ?? KIND.new_match;
+            const kind = alert.currentMatch === false
+              ? { label: 'Past match', icon: Bell, className: 'bg-luxury-100 text-luxury-600' }
+              : KIND[alert.kind] ?? KIND.new_match;
             const Icon = kind.icon;
             return (
               <li
@@ -103,7 +105,7 @@ export const Alerts = () => {
                 <div className="min-w-0 flex-1">
                   <p className="text-xs uppercase tracking-wide text-luxury-400">
                     {kind.label} · {formatRelativeTime(alert.createdAt)}
-                    {!alert.readAt && <span className="ml-2 font-semibold text-gold-700">new</span>}
+                    {!alert.readAt && <span className="ml-2 font-semibold text-gold-700">unread</span>}
                   </p>
                   <p className="mt-1 text-luxury-800">{alert.message}</p>
                   {alert.product && (

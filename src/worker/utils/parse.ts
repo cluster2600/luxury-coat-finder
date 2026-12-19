@@ -70,7 +70,7 @@ export function parsePrice(text: string): { current: number; currency: string } 
   if (!Number.isFinite(amount) || amount <= 0) return null;
   // No second-hand coat costs this much (the dearest vicuña seen: ~45,000).
   // Beyond it the text glued other numbers onto the price; better no price.
-  if (amount > MAX_PLAUSIBLE_PRICE) return null;
+  if (amount > MAX_PLAUSIBLE_PRICE && !/JPY|¥|円/i.test(text)) return null;
   const currency = CURRENCY_SYMBOLS.find(([pattern]) => pattern.test(text))?.[1] ?? 'EUR';
   return { current: Math.round(amount * 100), currency };
 }
@@ -304,22 +304,67 @@ export function isBookTitle(title: string): boolean {
     BOOK_TOKENS.has(token) || token.startsWith('isbn') || (token.includes('buch') && !token.startsWith('buch')));
 }
 
-const SUIT_WORDS = /(?<![\p{L}])(?:suits?(?![\p{L}])|anzug|completo|traje|set[-\s]?up|two[-\s]?piece|three[-\s]?piece|smoking|tuxedo)(?![\p{L}])|(?<![\p{L}])costume(?![\p{L}])/iu;
+const SUIT_WORDS = /(?<![\p{L}])(?:suits?(?![\p{L}])|(?:herren)?anzug|completo|traje|set[-\s]?up|two[-\s]?piece|three[-\s]?piece|smoking|tuxedo)(?![\p{L}])|(?<![\p{L}])costume(?![\p{L}])/iu;
 
-/**
- * A (men's) suit listing: a suit/tuxedo title, not a lone shirt, trousers,
- * jacket-only accessory or tie. Jacket-only titles that say "suit jacket"
- * count as suits for now (sellers file separates under suits); trousers-only
- * and shirt-only titles do not.
- */
+/** Italian factory ticket: both chest systems plus the stature field, together. */
+export function productionTicketSize(text: string): string | null {
+  const ticket = text.match(/\btaglia\s*[:.]?\s*(\d{2})\s+tg\.?\s*prod\.?\s*[:.]?\s*(\d{2})\s+statura\s*[:.]?\s*(lun(?:go)?|reg(?:olare)?|cor(?:to)?)\b/i);
+  if (!ticket || Number(ticket[2]) !== Number(ticket[1]) + 10) return null;
+  const length = /^l/i.test(ticket[3]) ? 'L' : /^r/i.test(ticket[3]) ? 'R' : 'S';
+  return 'IT ' + ticket[2] + length;
+}
+
+export type SuitSet = 'complete' | 'jacket' | 'trousers' | 'unknown';
+
+/** Seller evidence of a set, never inferred from the single word "suit". */
+export function suitSet(text: string): SuitSet {
+  text = text.replace(/[‐‑–]/g, '-');
+  const pants = /\b(?:trousers?|pants|hose|pantaloni|pantalon|pantalones)\b/i;
+  const jacket = /\b(?:jacket|blazer|sakko|giacca|veste|chaqueta)\b/i;
+  if (/\b(?:(?:jacket|blazer|sakko|giacca|veste|chaqueta)\s*(?:only|alone|solo|seule|einzeln)|(?:only|solo|nur)\s+(?:the\s+)?(?:jacket|giacca|sakko)|(?:no|without|missing|sans|senza|ohne)\s+(?:matching\s+)?(?:trousers?|pants|hose|pantaloni|pantalon)|(?:trousers?|pants)\s+(?:not included|missing|sold separately))\b/i.test(text)) return 'jacket';
+  if (/\b(?:styled?|pair(?:ed)?|wear|worn|looks? (?:great|good))\b[^.!?\n]{0,35}\bwith\b[^.!?\n]{0,35}\b(?:pants|trousers?)\b|\bcontrasting (?:pleated )?(?:pants|trousers?)\b/i.test(text) && !/\b(?:matching (?:pants|trousers?)|(?:two|three|[23])[- ]?piece)\b/i.test(text)) return jacket.test(text) ? 'jacket' : 'unknown';
+  if (/\b(?:mismatched|non[- ]matching)\s+(?:trousers?|pants)\b|\b(?:trousers?|pants)\s+(?:are\s+)?(?:not matching|not included|sold separately)\b/i.test(text)) return 'jacket';
+  if (/\b(?:trousers?|pants|pantaloni|hose)\s+(?:are\s+)?(?:optional|not supplied|available separately|excluded)\b|\b(?:does not|doesn't|do not)\s+(?:come with|include)\s+(?:the\s+)?(?:trousers?|pants)\b/i.test(text)) return 'jacket';
+  // Grailed sellers can select "Style: 2 Piece" on a standalone blazer.
+  // A jacket type needs separate trouser evidence to count as a set.
+  if (!pants.test(text) && (/\btype\s*:\s*(?:(?:suit )?jacket|blazer|sports?[- ]coat)\b/i.test(text)
+    || (/\bsports?[- ]coat\b/i.test(text) && !/\bsuit\b/i.test(text)))) return 'jacket';
+  if (/スーツ/.test(text) && /着丈/.test(text) && /股下/.test(text)) return 'complete';
+  if (/\b(?:pants|trousers?|hose|pantaloni|pantalon)\s+only\b|\b(?:no|without)\s+jacket\b/i.test(text)) return 'trousers';
+  if (/\bsuit\s+(?:trousers?|pants)\b/i.test(text) && !jacket.test(text)) return 'trousers';
+  if (/\b(?:(?:two|three|[23])[-\s]?(?:piece|pc|pi[eè]ces?|pezzi)s?|set[-\s]?up|complete suit|suit set|completo|zweiteiler|dreiteiler)\b|セットアップ/iu.test(text)
+    || (/\b(?:suit|tuxedo|anzug|costume)\b/i.test(text) && /\b(?:pants|trousers?|hose|pantalon[is]?)\s*(?:size|waist|w|:)?\s*\d{2}\b/i.test(text))
+    || (pants.test(text) && (/\b(?:jacket|blazer|sakko|giacca|veste|chaqueta)\s*[,/&+]\s*(?:matching\s+)?(?:trousers?|pants|hose|pantalon[is]?)\b/i.test(text)
+      || /\b(?:matching|with|includes?|incl\.?|and|avec|con|mit|et|und|e|y)\s+(?:matching\s+)?(?:double[- ]pleated\s+|pleated\s+)?(?:trousers?|pants|hose|pantalon[is]?)\b/i.test(text)
+      || (jacket.test(text) && /(?:inseam|inside leg|entrejambe|schrittlänge|cavallo)\s*:?\s*\d{2}/i.test(text))))) return 'complete';
+  if (/\b(?:suit|tuxedo|dinner)[- ](?:jacket|coat|blazer)\b/i.test(text)) return 'jacket';
+  return 'unknown';
+}
+
 export function classifySuit(title: string): boolean | null {
   if (!title) return null;
-  if (isBookTitle(title)) return false;
-  if (!SUIT_WORDS.test(title)) return null;
-  // Lone trousers ("suit trousers") are not a suit, even though they say suit.
-  if (/(?<![\p{L}])(?:trousers|pants|hose|pantaloni|pantalon)(?![\p{L}])/iu.test(title)
-    && !/(?:suit|anzug|completo|traje)[\s-]*(?:jacket|coat|sakko|giacca|veste|chaqueta)|two[-\s]?piece|three[-\s]?piece|set[-\s]?up|completo|anzug|traje/iu.test(title)) return false;
+  if (isBookTitle(title) || /\b(?:pyjamas?|pajamas?|swimsuits?|bikinis?|jogging suit|sweatsuit|survêtement|tuta sportiva|chándal|jogginganzug|ski|snowboard|trainings?[- ]anzug|(?:training|sweat) suit|suit buttons|technical (?:vent )?jacket|waterproof (?:technical|jacket)|rain suit|wetsuit|tracksuit|swimwear|suit bag|suit cover|swim suit|track suit)\b/i.test(title)) return false;
+  title = title.replace(/\bsuit\s*supply\b/ig, '');
+  const set = suitSet(title);
+  if (!SUIT_WORDS.test(title) && !/セットアップ|スーツ/.test(title) && set !== 'complete') return null;
+  if (set === 'jacket' || set === 'trousers') return false;
+  if (set === 'complete' && !/\b(?:suits?|tuxedo|(?:herren)?anzug|costume|completo|traje|smoking|blazer|jacket|sakko|giacca|veste|chaqueta|zweiteiler|dreiteiler)\b|セットアップ|スーツ/iu.test(title)) return null;
   return true;
+}
+
+// Parse the region, chest and length from one token. An explicit region
+// outranks the US convention for unqualified tailoring sizes like 44R.
+export function tailoringSize(text: string) {
+  const match = text?.match(/(?<![\p{L}\d.])(?:(IT|EU|FR|DE|US|UK|Gr\.?|Grösse|Größe|Taglia|Taille)\s*[:.#-]?\s*)?(3[6-9]|4\d|5\d|6[0-4])\s*\/?\s*(long|lang|lungo|reg(?:ular)?|short|kurz|[lrs])(?![\p{L}\d])(?:\s*(IT|EU|FR|DE|US|UK)\b)?/iu);
+  if (!match) return null;
+  const region = (match[1] || match[4] || '').toUpperCase();
+  // A continental "52 / L" is usually a chest-to-letter conversion.
+  if (/^l$/i.test(match[3]) && match[0].includes('/') && +match[2] >= 48 && !/^(US|UK)$/.test(region)) return null;
+  const us = region ? /^(US|UK)$/.test(region) : +match[2] <= 48;
+  const eu = validEuSize(String(+match[2] + (us ? 10 : 0)));
+  if (/^l$/i.test(match[3]) && /^\s*\d{2}\b/.test(text.slice(match.index! + match[0].length))) return null;
+  const length = /^l/i.test(match[3]) ? 'L' as const : /^r/i.test(match[3]) ? 'R' as const : 'S' as const;
+  return eu ? { eu, length, us } : null;
 }
 
 /**
@@ -328,11 +373,7 @@ export function classifySuit(title: string): boolean | null {
  * ("Size L") are NOT a length suffix.
  */
 export function parseLengthSuffix(text: string): 'L' | 'R' | 'S' | null {
-  if (!text) return null;
-  const numeric = text.match(/(?<![\d.])(?:3[6-9]|4[0-9]|5[0-9]|6[0-4])\s?(long|lang|longitud|l|r|s)(?![\p{L}\d])/iu);
-  if (!numeric) return null;
-  const suffix = numeric[1].toLowerCase();
-  return suffix === 'l' || suffix === 'long' || suffix === 'lang' || suffix === 'longitud' ? 'L' : suffix === 'r' ? 'R' : 'S';
+  return tailoringSize(text)?.length ?? null;
 }
 
 export function classifyCoat(title: string): boolean | null {
@@ -340,7 +381,7 @@ export function classifyCoat(title: string): boolean | null {
   if (isBookTitle(title)) return false;
   // "Sport coat" and "suit coat" are tailored jackets, not overcoats.
   if (/sport[\s-]*coat|suit[\s-]*coat|coatigan|coat[\s-]*hanger/iu.test(title) && !/overcoat|topcoat/iu.test(title)) return false;
-  if (COAT_WORDS.test(title)) return true;
+  if (COAT_WORDS.test(title) || /(?:コート|オーバーコート)/.test(title)) return true;
   if (NOT_COAT_WORDS.test(title) || /(?<![\p{L}])jackets?(?![\p{L}])/iu.test(title)) return false;
   // German / French / Italian non-coats ("Strickjacke", "Weste", "Sakko", "veste", "giacca").
   if (/jacke(?![\p{L}])|(?<![\p{L}])(?:weste|gilet|gillet|sakko|anzug|pullover|schal|hose|veste|blouson|giacca|gilè)(?![\p{L}])/iu.test(title)) return false;
@@ -384,13 +425,14 @@ const MEN_WORDS = /(?<![\p{L}])(?:men'?s?|mens|man'?s|male|homme|uomo|herren|hom
 
 export type Closure = 'double' | 'single';
 
-const DOUBLE_BREASTED = /double[\s-]?breasted|(?<![\p{L}])DB(?![\p{L}])|zweireihig|doppelreihig|doppio[\s-]?petto|doppiopetto|cruzad[oa]|crois[ée]e?(?![\p{L}])|dubbelknäppt|(?<![\p{L}])(?:6|six)[\s-]?(?:x|by)[\s-]?(?:2|3|two|three)(?![\p{L}])|polo[\s-]?coat|ulster|british[\s-]?warm|reefer/iu;
-const SINGLE_BREASTED = /single[\s-]?breasted|(?<![\p{L}])SB(?![\p{L}])|einreihig|mono[\s-]?petto|monopetto|simple[\s-]?boutonnage|fly[\s-]?front|covered[\s-]?(?:placket|buttons)|verdeckte[\s-]?knopfleiste|balmacaan|raglan[\s-]?coat/iu;
+const DOUBLE_BREASTED = /double[\s-]?breast(?:ed)?(?![\p{L}])|(?<![\p{L}])DB(?![\p{L}])|zweireihig|zweireiher|doppelreihig|dwurzędow[ay]|dubbelrijig|doppio[\s-]?petto|doppiopetto|cruzad[oa]|crois[ée]e?(?![\p{L}])|dubbelknäppt|(?<![\p{L}\d])(?:6|six)[\s-]?(?:x|by)[\s-]?(?:1|2|3|one|two|three)(?![\p{L}\d])|polo[\s-]?coat|ulster|british[\s-]?warm|reefer/iu;
+const SINGLE_BREASTED = /single[\s-]?breast(?:ed)?(?![\p{L}])|(?<![\p{L}])SB(?![\p{L}])|einreihig|einreiher|jednorzędow[ay]|mono[\s-]?petto|monopetto|simple[\s-]?boutonnage|fly[\s-]?front|covered[\s-]?(?:placket|buttons)|verdeckte[\s-]?knopfleiste|balmacaan|raglan[\s-]?coat/iu;
 const BELTED = /belted|(?<![\p{L}])belt(?![\p{L}])|with[\s-]?(?:a[\s-]?)?belt|ceintur(?:e|é)|gürtel|guertel|gegürtet|con[\s-]cintura|cinturato|cinturón|wrap[\s-]?coat|robe[\s-]?coat|trench/iu;
 const BELT_MISSING = /(?:no|without|missing|sans|ohne|senza|sin)\s+(?:the\s+|la\s+|den\s+)?(?:belt|ceinture|gürtel|cintura|cinturón)|belt\s+(?:missing|not\s+included)/iu;
 
 /** Double- or single-breasted from the listing text, null if it doesn't say (or says both). */
 export function detectClosure(text: string): Closure | null {
+  text = text.replace(/[‐‑–]/g, '-');
   const double = DOUBLE_BREASTED.test(text);
   const single = SINGLE_BREASTED.test(text);
   if (double === single) return null;
@@ -401,6 +443,49 @@ export function detectClosure(text: string): Closure | null {
 export function detectBelted(text: string): boolean | null {
   if (BELT_MISSING.test(text)) return false;
   return BELTED.test(text) ? true : null;
+}
+
+// Working (surgeon's) cuffs: sleeve buttons that pass through real cut
+// buttonholes so the cuff vent actually opens. Sellers say it in every
+// marketplace language; "four-button cuff" alone says nothing about function.
+// Explicit faux/non-working wording wins, and unfinished/basted sleeves
+// (no buttons cut yet — a premium signal of a different kind) stay null.
+const CUFFS_FAUX = /non[\s-]?functional|not\s+functional|non[\s-]?working|does(?:n'?t| not)\s+(?:open|work)|faux\s+(?:surgeon|working)|fake\s+(?:surgeon|working)|buttons?\s+(?:are\s+)?(?:sewn on|stitched on)|decorative\s+only|dumm(?:y|ies)\b[^.]{0,20}\bbuttons?\b|nicht\s+zu\s+öffnen|nicht\s+funktionsfähig|nur\s+aufgestickt|aufgestickte\s+knopflöcher|knopflöcher\s+nicht\s+offen|boutons?\s+(?:de\s+manches?\s+)?non\s+fonctionnels?|boutonnières?\s+non\s+fonctionnelles?|asole\s+non\s+apribili|non\s+apribili|polsini\s+non\s+funzionanti|solo\s+decorativ(?:i|o|e)/iu;
+const CUFFS_UNFINISHED = /unfinished\s+(?:sleeves?|cuffs?)|basted\s+(?:sleeves?|cuffs?)|raw\s+sleeve\s+ends?|offene\s+ärmelenden?\s+ohne\s+knöpfe|manches\s+non\s+finies?|polsini\s+non\s+finiti/iu;
+const CUFFS_WORKING = [
+  // English
+  /surgeon['’]?s\s+cuffs?/iu,
+  /\bworking\s+(?:sleeve\s+)?(?:cuffs?|buttonholes?)\b/iu,
+  /\bfunctional\s+(?:sleeve\s+)?(?:cuffs?|buttonholes?)\b/iu,
+  /\bcuffs?\s+(?:that\s+)?(?:actually\s+)?(?:open|unbutton)\b/iu,
+  /\bbuttons?\s+that\s+(?:actually\s+)?(?:open|unbutton)\b/iu,
+  /\bopen\s+buttonholes?\b[^.]{0,30}\b(?:sleeve|cuff)s?\b/iu,
+  // German (Funktionsknopflöcher / offene Ärmelknopflöcher)
+  /funktionsknopflöcher/iu,
+  /funktionsfähige[rnms]?\s+(?:ärmel|manschetten)?knöpfe/iu,
+  /offene\s+ärmelknopflöcher/iu,
+  /(?:echte|aufknöpfbare)\s+ärmelschlitze/iu,
+  /ärzte?rmel\b/iu,
+  // French
+  /boutonnières?\s+fonctionnelles?/iu,
+  /boutons?\s+de\s+manches?\s+fonctionnels?/iu,
+  // Italian (polsini funzionanti / asole funzionanti)
+  /polsini\s+funzionanti/iu,
+  /asole\s+funzionanti/iu,
+  /bottoni\s+apribili/iu,
+  /si\s+sbottonano/iu,
+];
+
+/**
+ * Working (surgeon's) cuffs named in the listing text, true/false/null like
+ * detectClosure. A hard faux/non-working mention wins over a positive phrase
+ * ("faux surgeon cuffs"); unfinished/basted sleeves are not working cuffs.
+ */
+export function detectWorkingCuffs(text: string): boolean | null {
+  if (!text) return null;
+  if (CUFFS_FAUX.test(text)) return false;
+  if (CUFFS_UNFINISHED.test(text)) return null;
+  return CUFFS_WORKING.some(pattern => pattern.test(text)) ? true : null;
 }
 
 /** True when the brand only makes womenswear (Max Mara, Sportmax, Akris…). */
@@ -472,8 +557,10 @@ export function cutFromLength(lengthCm: number | null, minLengthCm = 120): Cut |
 
 /** "42L", "44R", "Sz 40 L" → EU "52", "54", "50". */
 export function parseUsSuitSize(text: string): string | null {
-  const match = text.match(/(?<![\d.])(3[6-9]|4[0-8])\s?(S|R|L|XL|T)(?![\p{L}\d])/u);
-  return match ? validEuSize(String(Number(match[1]) + 10)) : null;
+  const fit = tailoringSize(text);
+  if (fit) return fit.us ? fit.eu : null;
+  const match = text.match(/\b(?:US|UK)\s*[:.-]?\s*(3[6-9]|4\d|5[0-4])\b|\b(3[6-9]|4[0-8])\s?(?:XL|T)\b/i);
+  return match ? validEuSize(String(Number(match[1] || match[2]) + 10)) : null;
 }
 
 export function validEuSize(value: unknown): string | null {
@@ -502,7 +589,7 @@ export function parseExplicitEuSize(text: string): string | null {
   if (!text) return null;
   // US/UK tailoring sizes ("42L", "Sz 44R"): chest inches + 10 = EU size. Checked
   // first so "Size 44L" is not read as EU 44.
-  const suit = parseUsSuitSize(text);
+  const suit = tailoringSize(text)?.eu ?? parseUsSuitSize(text);
   if (suit) return suit;
   const labelled = text.match(/\b(?:size|taille|taglia|gr(?:ö|oe?)(?:ss|ß)e|gr\.?|eu|it|fr|de)\s*[:.#-]?\s*(?:eu\s*|it\s*)?(\d{2}(?:\s*[-–/]\s*\d{2})?)\b/i)
     || text.match(/\b(\d{2}(?:\s*[-–/]\s*\d{2})?)\s*(?:eu|it|fr|de)\b/i);
@@ -538,12 +625,19 @@ export function validLength(value: unknown): number | null {
 /** Explicit garment length only ("Length: 118 cm", "back length 46 in"). */
 export function parseExplicitLength(text: string): number | null {
   if (!text) return null;
-  const match = text.match(/(?:back\s*length|body\s*length|total\s*length|length|länge|gesamtlänge|longueur|lunghezza|largo)\s*[:.-]?\s*(?:approx\.?\s*|ca\.?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?|inches|inch|in\.?|")/i)
-    || text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long|lang)\b/i);
-  if (!match) return null;
-  const value = Number(match[1].replace(',', '.'));
-  const unit = match[2].toLowerCase();
-  return validLength(/^(?:in|inch|inches|")/.test(unit) ? value * 2.54 : value);
+  const candidates = /(?:back\s*length|body\s*length|total\s*length|length|länge|gesamtlänge|longueur|lunghezza|largo|着丈)\s*(?:of\s+)?(?:jacket|veste|giacca)?\s*[:：.−–—-]?\s*(?:approx\.?\s*|ca\.?\s*|約)?(\d{2,3}(?:[.,]\d+)?)\s*(cm|centimetres?|centimeters?|inches|inch|in\b\.?|["″])/gi;
+  let generic = null;
+  for (const match of text.matchAll(candidates)) {
+    const before = text.slice(Math.max(0, match.index! - 35), match.index).split(/[,;\n]|\.\s|cm\b/i).pop()!;
+    if (!/(?:jacket|veste|giacca)\s*$/i.test(before) && /(?:sleeve|\barm\b|inseam|outseam|leg|pant|trouser|hose|ärmel|manche|manica|pantalon|袖丈)/i.test(before)) continue;
+    const length = validLength(Number(match[1].replace(',', '.')) * (/^c/i.test(match[2]) ? 1 : 2.54));
+    if (length === null) continue;
+    if (/\b(?:back|jacket|body|veste|giacca|coat)|rücken|着丈/i.test(before + match[0])) return length;
+    generic ??= length;
+  }
+  const reverse = text.match(/\b(\d{2,3}(?:[.,]\d+)?)\s*(?:cm|centimetres?|centimeters?)\s*(?:back\s*)?(?:length|long|lang)\b/i);
+  return generic ?? (reverse && !/sleeve|trouser|pant|leg/i.test(text.slice(Math.max(0, reverse.index! - 20), reverse.index))
+    ? validLength(Number(reverse[1].replace(',', '.'))) : null);
 }
 
 /** Does an EU size (single "52" or range "50-52") include the target size? */

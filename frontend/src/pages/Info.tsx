@@ -10,12 +10,11 @@ const Page = ({ title, children }: { title: string; children: React.ReactNode })
 export const About = () => (
   <Page title="About">
     <p>
-      Luxury Coat Finder is a personal project: a search tool for one very specific coat. Long (120 cm and
-      up), EU 52, in cashmere, alpaca, vicuña or camel hair, and not black.
+      Luxury Coat Finder looks for long fine-fibre coats and vintage tailoring, especially double-breasted Armani suits in EU 52 Long.
     </p>
     <p>
       It reads listings from a few resale sites (see <Link to="/platforms" className="underline underline-offset-2">Platforms</Link>),
-      opens each likely candidate's product page to read its size, length and composition, and ranks the
+      opens selected product pages to read its size, length and composition, and ranks the
       results against those criteria. Prices are converted to CHF.
     </p>
     <p>
@@ -34,6 +33,17 @@ export const Contact = () => (
 
 export const Guide = () => (
   <Page title="Guide">
+    <h2 className="font-serif text-xl text-luxury-900">Armani suits</h2>
+    <p>
+      <Link className="underline" to="/search?garment=suit&q=armani&sizeEu=52&sizeLength=L&styles=complete_set,double_breasted">Find double-breasted 52L sets</Link>.
+      A set means the seller describes matching trousers. Check the photos for both pieces.
+      US 42L corresponds to EU 52 Long. A jacket measuring at least 79 cm can be an alternative fit;
+      the measurement alone does not establish Long.
+    </p>
+    <p>
+      A 1980–85 lead has at least two compatible features. Open the listing to see the label evidence,
+      date range, seller’s claim and any conflicts. An archive season can refer to the design of a later re-edition.
+    </p>
     <h2 className="font-serif text-xl text-luxury-900">Materials</h2>
     <p>
       Composition is read from the listing. When a listing names a fibre without a percentage (&ldquo;wool and
