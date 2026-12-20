@@ -109,54 +109,92 @@ export async function recentAlerts(env: Pick<Env, 'DB'>, limit: number) {
   });
 }
 
-/**
- * Records an alert once per dedupe key and pushes it to the webhook if one is
- * configured. Returns true when a new alert was created.
- */
-export async function createAlert(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
-  kind: AlertKind,
-  row: Pick<ProductRow, 'id' | 'title' | 'url'>,
-  message: string,
-  dedupeKey: string,
-  notify: boolean,
-): Promise<boolean> {
-  const id = crypto.randomUUID();
-  const result = await env.DB.prepare(`
-    INSERT OR IGNORE INTO alerts (id, user_id, kind, product_id, message, dedupe_key, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).bind(id, OWNER_ID, kind, row.id, message, dedupeKey, new Date().toISOString()).run();
-  if (!result.meta.changes) return false;
-  track(env, 'alert', row.id.split(':')[0], { productId: row.id, note: kind });
+type AlertEnv = Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>;
 
-  const webhookUrl = notify ? await readSecret(env.ALERT_WEBHOOK_STORE, env.ALERT_WEBHOOK_URL) : undefined;
-  if (webhookUrl) {
-    try {
-      const titles: Record<AlertKind, string> = {
-        new_match: 'New match',
-        price_drop: 'Price drop',
-        sold: 'Saved item sold',
-      };
-      const response = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { Title: titles[kind], Click: row.url, Tags: 'coat', 'Content-Type': 'text/plain; charset=utf-8' },
-        body: `${message}\n${row.url}`,
-      });
-      if (response.ok) {
-        await env.DB.prepare('UPDATE alerts SET notified_at = ? WHERE id = ?').bind(new Date().toISOString(), id).run();
-      } else {
-        console.warn(`Alert webhook HTTP ${response.status}`);
-      }
-    } catch (error) {
-      console.warn('Alert webhook failed:', error);
+interface AlertInput {
+  id: string;
+  kind: AlertKind;
+  product: string;
+  message: string;
+  key: string;
+}
+
+async function recordAlerts(env: AlertEnv, alerts: AlertInput[], notify: boolean) {
+  const now = new Date().toISOString();
+  // A single JSON parameter keeps each page below D1's parameter limit.
+  // Insert the notification state with the alert; duplicate keys never requeue.
+  for (let i = 0; i < alerts.length; i += 100) {
+    const inserted = await env.DB.prepare(`
+      INSERT INTO alerts(id, user_id, kind, product_id, message, dedupe_key, created_at, notify_after)
+      SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.kind'), json_extract(value, '$.product'),
+        json_extract(value, '$.message'), json_extract(value, '$.key'), ?, ?
+      FROM json_each(?) WHERE true ON CONFLICT(dedupe_key) DO NOTHING
+      RETURNING product_id, kind
+    `).bind(OWNER_ID, now, notify ? now : null, JSON.stringify(alerts.slice(i, i + 100)))
+      .all<{ product_id: string; kind: AlertKind }>();
+    for (const row of inserted.results) {
+      track(env, 'alert', row.product_id.split(':')[0], { productId: row.product_id, note: row.kind });
     }
   }
-  return true;
+}
+
+// Drain at most five per job or maintenance pass. The lease prevents two
+// concurrent workers sending the same alert and expires after an interruption.
+async function deliverPendingAlerts(env: AlertEnv, prefs: Preferences) {
+  const now = new Date().toISOString();
+  const retryAt = new Date(Date.now() + 5 * 60_000).toISOString();
+  const claimed = await env.DB.prepare(`
+    UPDATE alerts SET notify_attempts = notify_attempts + 1,
+      notify_after = CASE WHEN notify_attempts < 2 THEN ? ELSE NULL END
+    WHERE id IN (SELECT id FROM alerts WHERE user_id = ? AND notify_after <= ? AND notified_at IS NULL
+      ORDER BY notify_after, id LIMIT 5)
+    RETURNING id
+  `).bind(retryAt, OWNER_ID, now).all<{ id: string }>();
+  if (!claimed.results.length) return;
+  const webhookUrl = await readSecret(env.ALERT_WEBHOOK_STORE, env.ALERT_WEBHOOK_URL);
+  if (!webhookUrl) return;
+  const rows = await env.DB.prepare(`
+    SELECT p.*, a.id AS alert_id, a.kind, a.message, a.dedupe_key, s.product_id AS saved
+    FROM alerts a LEFT JOIN products p ON p.id = a.product_id
+    LEFT JOIN saved_products s ON s.product_id = p.id AND s.user_id = a.user_id
+    WHERE a.id IN (SELECT value FROM json_each(?))
+  `).bind(JSON.stringify(claimed.results.map(r => r.id))).all<ProductRow & {
+    alert_id: string; kind: AlertKind; message: string; dedupe_key: string;
+  }>();
+  const titles = { new_match: 'New match', price_drop: 'Price drop', sold: 'Saved item sold' };
+  const completed = [];
+  for (const row of rows.results) {
+    // A queued match can go stale while earlier notifications are delivered.
+    const current = row.kind === 'new_match' ? matchesPreferences(row, prefs)
+      : row.saved && (row.kind === 'sold' ? row.is_sold
+        : row.is_active && !row.is_sold && row.dedupe_key === `price_drop:${row.id}:${row.price_chf_cents}`);
+    if (current) {
+      try {
+        const message = row.kind === 'new_match' ? matchMessage(row, prefs) : row.message;
+        const response = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { Title: titles[row.kind], Click: row.url, Tags: 'coat', 'Content-Type': 'text/plain; charset=utf-8' },
+          body: `${message}\n${row.url}`,
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          console.warn(`Alert webhook HTTP ${response.status}`);
+          continue;
+        }
+      } catch {
+        console.warn('Alert webhook failed');
+        continue;
+      }
+    }
+    completed.push(env.DB.prepare('UPDATE alerts SET notified_at = ?, notify_after = NULL WHERE id = ?')
+      .bind(current ? now : null, row.alert_id));
+  }
+  if (completed.length) await env.DB.batch(completed);
 }
 
 /** Called after a product's detail page has been read. */
 export async function evaluateProductAlerts(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
+  env: AlertEnv,
   productId: string,
   previousPriceChfCents: number | null,
   wasSold: boolean,
@@ -165,50 +203,41 @@ export async function evaluateProductAlerts(
   await evaluateBatchAlerts(env, [{ id: productId, previousPriceChfCents, wasSold }], prefs);
 }
 
-/** Fetch post-write evidence and save status once per page, not once per card. */
+/** Fetch current evidence once per page. Maintenance also drains pending
+ * deliveries when it has no newly reclassified listings. */
 export async function evaluateBatchAlerts(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
+  env: AlertEnv,
   changes: { id: string; previousPriceChfCents: number | null; wasSold: boolean }[],
   prefs?: Preferences,
+  deliverNotifications = true,
 ) {
-  if (!changes.length) return;
+  const configured = Boolean(env.ALERT_WEBHOOK_STORE || env.ALERT_WEBHOOK_URL);
+  if (!changes.length && (!configured || !deliverNotifications)) return;
   const preferences = prefs ?? await getPreferences(env);
-  const byId = new Map(changes.map(c => [c.id, c]));
-  const rows = await env.DB.prepare(`SELECT p.*, s.product_id AS saved
-    FROM products p LEFT JOIN saved_products s ON s.product_id=p.id AND s.user_id=?
-    WHERE p.id IN (SELECT value FROM json_each(?))`)
-    .bind(OWNER_ID, JSON.stringify([...byId.keys()])).all<ProductRow>();
-  for (const row of rows.results) {
-    const { previousPriceChfCents, wasSold } = byId.get(row.id)!;
-    await evaluateRow(env, row, previousPriceChfCents, wasSold, preferences);
+  const notify = configured && preferences.notificationsEnabled;
+  if (changes.length) {
+    const byId = new Map(changes.map(c => [c.id, c]));
+    const rows = await env.DB.prepare(`SELECT p.*, s.product_id AS saved
+      FROM products p LEFT JOIN saved_products s ON s.product_id=p.id AND s.user_id=?
+      WHERE p.id IN (SELECT value FROM json_each(?))`)
+      .bind(OWNER_ID, JSON.stringify([...byId.keys()])).all<ProductRow>();
+    const alerts: AlertInput[] = [];
+    for (const row of rows.results) {
+      const { previousPriceChfCents, wasSold } = byId.get(row.id)!;
+      const add = (kind: AlertKind, message: string, key = `${kind}:${row.id}`) =>
+        alerts.push({ id: crypto.randomUUID(), product: row.id, kind, message, key });
+      if (matchesPreferences(row, preferences)) add('new_match', matchMessage(row, preferences));
+      if (!row.saved) continue;
+      if (row.is_active && !row.is_sold && previousPriceChfCents !== null &&
+        row.price_chf_cents !== null && row.price_chf_cents < previousPriceChfCents * 0.98) {
+        add('price_drop', `${row.title}: ${formatPrice(previousPriceChfCents, 'CHF')} → ${formatPrice(row.price_chf_cents, 'CHF')}`,
+          `price_drop:${row.id}:${row.price_chf_cents}`);
+      }
+      if (row.is_sold && !wasSold) add('sold', `${row.title} is no longer available`);
+    }
+    await recordAlerts(env, alerts, notify);
   }
-}
-
-async function evaluateRow(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
-  row: ProductRow, previousPriceChfCents: number | null, wasSold: boolean, preferences: Preferences,
-) {
-  const notify = preferences.notificationsEnabled;
-  const saved = row.saved;
-
-  if (matchesPreferences(row, preferences)) {
-    await createAlert(env, 'new_match', row, matchMessage(row, preferences), `new_match:${row.id}`, notify);
-  }
-
-  if (saved && row.is_active && !row.is_sold && previousPriceChfCents !== null && row.price_chf_cents !== null && row.price_chf_cents < previousPriceChfCents * 0.98) {
-    await createAlert(
-      env,
-      'price_drop',
-      row,
-      `${row.title}: ${formatPrice(previousPriceChfCents, 'CHF')} → ${formatPrice(row.price_chf_cents, 'CHF')}`,
-      `price_drop:${row.id}:${row.price_chf_cents}`,
-      notify,
-    );
-  }
-
-  if (saved && row.is_sold && !wasSold) {
-    await createAlert(env, 'sold', row, `${row.title} is no longer available`, `sold:${row.id}`, notify);
-  }
+  if (notify && deliverNotifications) await deliverPendingAlerts(env, preferences);
 }
 
 /**
@@ -220,7 +249,7 @@ async function evaluateRow(
  * spurious price-drop or sold alerts; dedupe keys make repeats harmless.
  */
 export async function evaluateAfterLabelCheck(
-  env: Pick<Env, 'DB' | 'ALERT_WEBHOOK_URL' | 'ALERT_WEBHOOK_STORE' | 'METRICS'>,
+  env: AlertEnv,
   productId: string,
 ): Promise<void> {
   const row = await env.DB.prepare('SELECT price_chf_cents, is_sold FROM products WHERE id = ?')

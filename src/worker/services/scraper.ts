@@ -30,6 +30,7 @@ import { applyVisualCheck, cutFromVisual, isBookPhoto, visualCheck } from './vis
 import { applyPhotoLength } from './zero-shot';
 import { applyLabelCheck, listingBrand, sellerFacts, reconcileLabel, type LabelRow } from './labels';
 import { dateArmani, reviewLead } from '../utils/armani';
+import { reserveAttempt, savedCutoff } from './attempts';
 import { applyStyleCheck, styleFromText } from './style';
 import { parseStoredPhotos, photoIdentity, storedPhotoDataUris, storePhotos, storePhotosForProduct } from './photos';
 import { BlockedError, PlatformPausedError, withPlatformSlot } from '../utils/governor-client';
@@ -237,7 +238,9 @@ export async function processScrapeQueue(message: ScrapeQueueMessage, env: Env, 
     // Keep the D1 subrequest budget independent of the number of cards on a page.
     for (let i = 0; i < coats.length; i += 50) {
       const chunk = coats.slice(i, i + 50);
-      const added = await saveProducts(chunk, platformId, env, rates, scopedGender);
+      // Store every match, but spend only one notification budget per job.
+      const lastChunk = i + chunk.length === coats.length;
+      const added = await saveProducts(chunk, platformId, env, rates, scopedGender, lastChunk);
       productsNew += added;
       productsUpdated += chunk.length - added;
     }
@@ -303,14 +306,16 @@ export async function enqueueEnrich(env: Env, platformId: string | null, product
   const distinct = [...new Set(productIds)];
   productIds = [];
   // Atomic leases cover simultaneous card jobs and maintenance; a failed send
-  // becomes eligible again on the next six-hour run.
+  // becomes eligible again on the next six-hour run. Only maintenance
+  // (platformId null) schedules saved listings, on their own daily cadence.
   const cutoff = new Date(Date.now() - 5 * 3600_000).toISOString();
   const claimed = new Date().toISOString();
   for (let i = 0; i < distinct.length; i += 80) {
     const ids = distinct.slice(i, i + 80);
     const { results } = await env.DB.prepare(`UPDATE products SET enrich_queued_at = ?
       WHERE id IN (${ids.map(() => '?').join(',')}) AND (enrich_queued_at IS NULL OR enrich_queued_at < ?)
-      RETURNING id`).bind(claimed, ...ids, cutoff).all<{ id: string }>();
+        AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM saved_products s WHERE s.product_id = products.id))
+      RETURNING id`).bind(claimed, ...ids, cutoff, platformId).all<{ id: string }>();
     const leased = new Set(results.map(r => r.id));
     productIds.push(...ids.filter(id => leased.has(id)));
   }
@@ -784,6 +789,17 @@ export function updateEvidence(previous: Record<string, unknown> | null, changes
       'photo_length', 'photo_length_checked_at', 'style_checked_at', 'label_checked_at', 'label_facts',
       'label_corrections', 'hidden_gem_score', 'hidden_gem_reasons', 'label_status', 'label_origin',
       'rl_line', 'rl_fit']) changes[key] = null;
+    // Discard derived photo verdicts too. Prefer fresh detail fields, then
+    // independent measurements and seller text, never the old visual result.
+    const title = String(updated.title);
+    const coat = classifyCoat(title);
+    changes.is_coat ??= updated.garment === 'suit' || updated.is_fabric ? 0 : coat === null ? null : Number(coat);
+    changes.cut ??= cutFromLength(updated.length_cm as number | null) ?? detectCut(title);
+    if (!changes.color_primary) {
+      const colour = detectColor(text);
+      Object.assign(changes, { color_primary: colour.primary, color_hex: colour.hex,
+        is_black: Number(colour.isBlack), color_score: colour.isBlack ? 0 : 1 });
+    }
     // A refresh must not retain photo-only style verdicts.
     Object.assign(changes, { closure: null, style_source: null, working_cuffs: null, belted: null });
     Object.assign(changes, { gallery_version: Number(previous.gallery_version ?? 0) + 1,
@@ -858,6 +874,7 @@ type StoredListing = { id: string; enriched_at: string | null } & Record<string,
 
 async function saveProducts(
   products: ScrapedProduct[], platformId: string, env: Env, rates: Record<string, number>, scopedGender: Gender | null,
+  deliverNotifications = true,
 ): Promise<number> {
   const ids = products.map(p => generateProductId(platformId, p.externalId));
   const rows = await env.DB.prepare('SELECT * FROM products WHERE id IN (SELECT value FROM json_each(?))')
@@ -870,9 +887,10 @@ async function saveProducts(
     const existing = previous.get(id) ?? null;
     const row = listingFields(product, id, platformId, existing, rates, scopedGender);
     const columns = Object.keys(row).filter(key => key !== 'id');
+    const writeIndex = writes.length;
     if (existing) {
-      writes.push(env.DB.prepare(`UPDATE products SET ${columns.map(k => k + ' = ?').join(', ')} WHERE id = ?`)
-        .bind(...columns.map(k => row[k]), id));
+      writes.push(env.DB.prepare(`UPDATE products SET ${columns.map(k => k + ' = ?').join(', ')}
+        WHERE id = ? AND gallery_version = ?`).bind(...columns.map(k => row[k]), id, existing.gallery_version));
     } else {
       writes.push(env.DB.prepare(`INSERT INTO products (id, ${columns.join(', ')}) VALUES (?, ${columns.map(() => '?').join(', ')})`)
         .bind(id, ...columns.map(k => row[k])));
@@ -881,19 +899,25 @@ async function saveProducts(
     const priceChanged = typeof cents === 'number' &&
       (cents !== existing?.price_current_cents || existing?.price_currency !== row.price_currency);
     if (priceChanged) {
-      writes.push(env.DB.prepare('INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at) VALUES (?, ?, ?, ?, ?)')
+      // Keep this immediately after the product write in the same transaction.
+      // SQLite changes() is zero when a newer gallery won the race.
+      writes.push(env.DB.prepare(`INSERT INTO price_history (id, product_id, price_cents, currency, recorded_at)
+        SELECT ?, ?, ?, ?, ? WHERE changes() = 1`)
         .bind(crypto.randomUUID(), id, cents, row.price_currency, row.scraped_at));
-      if (existing?.price_current_cents) track(env, 'price_change', platformId,
-        { productId: id, value: cents - Number(existing.price_current_cents), note: String(row.price_currency) });
     }
-    if (!existing || priceChanged || ['is_active', 'is_sold', 'size_eu', 'size_length', 'suit_set', 'closure',
+    if (!existing || priceChanged || ['gallery_version', 'is_active', 'is_sold', 'size_eu', 'size_length', 'suit_set', 'closure',
       'brand', 'gender', 'garment', 'length_cm', 'review_reason', 'condition', ...MATERIAL_KEYS.map(k => 'material_' + k + '_pct')]
       .some(k => k in row && row[k] !== existing[k])) {
-      changed.push({ id, previousPriceChfCents: (existing?.price_chf_cents as number | null) ?? null, wasSold: Boolean(existing?.is_sold) });
+      const priceChange = priceChanged && existing?.price_current_cents
+        ? { productId: id, value: cents - Number(existing.price_current_cents), note: String(row.price_currency) } : null;
+      changed.push({ id, writeIndex, priceChange, previousPriceChfCents: (existing?.price_chf_cents as number | null) ?? null,
+        wasSold: Boolean(existing?.is_sold) });
     }
   }
-  await env.DB.batch(writes);
-  await evaluateBatchAlerts(env, changed);
+  const results = await env.DB.batch(writes);
+  const applied = changed.filter(c => results[c.writeIndex].meta.changes);
+  for (const { priceChange } of applied) if (priceChange) track(env, 'price_change', platformId, priceChange);
+  await evaluateBatchAlerts(env, applied, undefined, deliverNotifications);
   return products.length - previous.size;
 }
 
@@ -1048,28 +1072,15 @@ async function scrapeDetailListing(
   }
   url.search = '';
   url.hash = '';
-  const slug = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || 'coat')
-    .replace(/\.shtml$/i, '')
-    .replace(/-\d+$/, '')
-    .replace(/[-_]+/g, ' ')
-    .trim();
-  const product: ScrapedProduct = {
-    externalId: externalIdFromUrl(url, platform.id),
-    url: url.toString(),
-    title: slug || 'Coat',
-    images: [],
-  };
-  const productId = generateProductId(platform.id, product.externalId);
-  // A slug is not new seller evidence. Re-check existing listings in place.
-  const known = await env.DB.prepare('SELECT 1 FROM products WHERE id = ?').bind(productId).first();
-  const result = known ? 'updated' : await saveProduct(product, platform.id, env, rates);
-  try {
-    await enrichProduct(env, productId, { throwOnFailure: true, rates });
-  } catch (error) {
-    if (!known) await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(productId).run();
-    throw error;
-  }
-  return result;
+  // Give the detail reader an inactive row with no inferred size or set.
+  // A URL slug can contradict the seller, and must never consume an alert key.
+  const externalId = externalIdFromUrl(url, platform.id);
+  const productId = generateProductId(platform.id, externalId);
+  const result = await env.DB.prepare(`INSERT INTO products (id, platform_id, external_id, url, title, is_active)
+    VALUES (?, ?, ?, ?, 'Listing pending detail', 0) ON CONFLICT(id) DO NOTHING`)
+    .bind(productId, platform.id, externalId, url.toString()).run();
+  await enrichProduct(env, productId, { throwOnFailure: true, rates, manual: true });
+  return result.meta.changes ? 'new' : 'updated';
 }
 
 interface DetailPage {
@@ -1172,6 +1183,8 @@ async function fetchDetailPage(env: Env, url: string, engine: BrowserEngine = 'k
 
 interface ProductForEnrichment {
   id: string;
+  enriched_at: string | null;
+  gallery_version: number;
   platform_id: string;
   url: string;
   title: string;
@@ -1199,21 +1212,48 @@ interface ProductForEnrichment {
 export async function enrichProduct(
   env: Env,
   productId: string,
-  options: { throwOnFailure?: boolean; rates?: Record<string, number> } = {},
+  options: { throwOnFailure?: boolean; rates?: Record<string, number>; manual?: boolean } = {},
 ): Promise<void> {
   if (env.LOCAL_MODE) throw new Error('Cloud browser is disabled in local mode');
-  const product = await env.DB.prepare('SELECT * FROM products WHERE id = ?')
+  const product = await env.DB.prepare(`SELECT p.*, EXISTS (
+    SELECT 1 FROM saved_products s WHERE s.product_id=p.id) AS saved
+    FROM products p WHERE p.id = ?`)
     .bind(productId)
     .first<ProductForEnrichment & Record<string, unknown>>();
   if (!product) return;
   const now = new Date().toISOString();
+
+  if (product.saved && !options.manual && product.enriched_at && product.enriched_at > savedCutoff()) return;
+
+  // A card can replace the gallery during the browser visit or inference.
+  // Commit every kind of detail response against the original version before
+  // recording a price, clearing the retry budget or notifying the owner.
+  const saveDetail = async (updates: Record<string, unknown>) => {
+    const keys = Object.keys(updates).filter(key => key !== 'id');
+    const result = await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')}
+      WHERE id = ? AND gallery_version = ?`)
+      .bind(...keys.map(key => updates[key]), productId, product.gallery_version).run();
+    if (!result.meta.changes) return;
+    if (product.saved) await env.DB.prepare(`DELETE FROM discovery_attempts
+      WHERE product_id = ? AND kind = 'saved' AND gallery_version = ?`).bind(productId, product.gallery_version).run();
+    if (typeof updates.price_current_cents === 'number') {
+      await recordPrice(env, productId, updates.price_current_cents, String(updates.price_currency));
+    }
+    await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
+  };
 
   // Every visit goes through the platform's governor (spacing + pause after a
   // block). A paused or blocked platform leaves the listing un-enriched; the
   // next maintenance run queues it again.
   let page: DetailPage;
   try {
-    page = await withPlatformSlot(env, product.platform_id, () => withEngines(product.platform_id, engine => fetchDetailPage(env, product.url, engine)));
+    const detail = await withPlatformSlot(env, product.platform_id, async () => {
+      // A paused platform never enters this callback and costs no attempt.
+      if (product.saved && !options.manual && !await reserveAttempt(env, productId, product.gallery_version, 'saved')) return null;
+      return withEngines(product.platform_id, engine => fetchDetailPage(env, product.url, engine));
+    });
+    if (!detail) return;
+    page = detail;
     track(env, 'page_read', product.platform_id, { productId });
   } catch (error) {
     if (error instanceof PlatformPausedError) {
@@ -1224,7 +1264,8 @@ export async function enrichProduct(
     } else {
       track(env, 'page_error', product.platform_id, { productId, note: errorMessage(error) });
       // An attempted read is not evidence of inventory. The lease paces retries.
-      await env.DB.prepare('UPDATE products SET enrich_queued_at = ? WHERE id = ?').bind(now, productId).run();
+      await env.DB.prepare('UPDATE products SET enrich_queued_at = ? WHERE id = ? AND gallery_version = ?')
+        .bind(now, productId, product.gallery_version).run();
       console.warn(`Enrich ${productId} failed: ${errorMessage(error)}`);
     }
     if (options.throwOnFailure) throw error;
@@ -1239,11 +1280,7 @@ export async function enrichProduct(
   // A deleted listing shows a 404 page: mark it gone, keep its facts and title.
   if (isRemovedPage(h1, text)) {
     track(env, 'removed', product.platform_id, { productId });
-    await env.DB.prepare('UPDATE products SET is_active = 0, is_sold = 1, enriched_at = ?, scraped_at = ? WHERE id = ?')
-      .bind(now, now, productId)
-      .run();
-    await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
-    return;
+    return saveDetail({ is_active: 0, is_sold: 1, enriched_at: now, scraped_at: now });
   }
 
   // Some pages put a category ("Coats for Men") in the h1; keep the card title then.
@@ -1255,8 +1292,7 @@ export async function enrichProduct(
     const size = cleanText(extractByAttribute(html, 'data-testid', 'item-attributes-size'));
     const detail = structuredDetail(product, page.jsonLd, extractDetailImages(html, product.external_id, platformId, heading), size);
     if (detail) {
-      await saveProduct(detail, platformId, env, rates, product.gender as Gender | null);
-      return;
+      return saveDetail(listingFields(detail, productId, platformId, product, rates, product.gender as Gender | null));
     }
   }
   const images = extractDetailImages(html, product.external_id, platformId, heading);
@@ -1355,8 +1391,6 @@ export async function enrichProduct(
   const cardPriceFresh = product.price_current_cents !== null
     && product.last_seen_at !== null
     && Date.now() - new Date(product.last_seen_at).getTime() < CARD_PRICE_FRESH_DAYS * 86400_000;
-  let currentCents: number | null = null;
-  let currency = 'EUR';
   if (!cardPriceFresh) {
     const aiPrice = facts?.price_text ? parsePrice(facts.price_text) : null;
     const original = facts?.original_price_text ? parsePrice(facts.original_price_text) : null;
@@ -1366,8 +1400,6 @@ export async function enrichProduct(
       : null;
     const current = sanpetunaPrice ?? aiPrice;
     if (current) {
-      currentCents = current.current;
-      currency = current.currency;
       updates.price_current_cents = current.current;
       updates.price_currency = current.currency;
       updates.price_chf_cents = toChfCents(current.current, current.currency, rates);
@@ -1385,6 +1417,10 @@ export async function enrichProduct(
     updates.thumbnail_url = images[0];
   }
 
+  // Invalidate superseded evidence before deciding whether the new gallery
+  // merits inspection, so its own fresh verdict survives the write.
+  updateEvidence(product, updates, labelledSize, inStock || unavailable ? 'detail' : 'unverified');
+
   // Photo check: only for listings that still look like a match, and only to
   // catch short garments / fill a missing colour (see cutFromVisual).
   const merged = <T>(key: string, stored: T): T => (key in updates ? updates[key] as T : stored);
@@ -1397,7 +1433,7 @@ export async function enrichProduct(
     const photoUrls = images.length > 0 ? images : storedImages(product);
     // A candidate's photos are kept in R2 (thumbnails survive expiry/hotlink blocks).
     let stored = updates.image_urls && product.image_urls !== updates.image_urls ? [] : parseStoredPhotos(product.stored_photos);
-    if (!updates.image_urls && stored.length === 0 && photoUrls.length > 0) stored = await storePhotos(env, productId, photoUrls, Number(product.gallery_version));
+    if (!updates.image_urls && stored.length === 0 && photoUrls.length > 0) stored = await storePhotos(env, productId, photoUrls, product.gallery_version);
     const preloaded = stored.length > 0 ? await storedPhotoDataUris(env, stored).catch(() => []) : [];
     const visual = photoUrls.length > 0 || preloaded.length > 0
       ? await visualCheck(env, photoUrls, String(updates.title ?? product.title), productId, preloaded)
@@ -1426,13 +1462,7 @@ export async function enrichProduct(
     }
   }
 
-  updateEvidence(product, updates, labelledSize, inStock || unavailable ? 'detail' : 'unverified');
-  const keys = Object.keys(updates);
-  await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
-    .bind(...Object.values(updates), productId)
-    .run();
-  await recordPrice(env, productId, currentCents, currency);
-  await evaluateProductAlerts(env, productId, product.price_chf_cents, Boolean(product.is_sold));
+  await saveDetail(updates);
 }
 
 function storedImages(product: Pick<ProductForEnrichment, 'image_urls' | 'thumbnail_url'>): string[] {

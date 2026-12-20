@@ -1,5 +1,6 @@
 import { dateArmani } from '../utils/armani';
 import type { Env } from '../types';
+import { MAX_ATTEMPTS } from './attempts';
 import { runAi } from '../utils/ai';
 import { extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, MATERIAL_PRESENT_UNKNOWN, normaliseBrand, parseLengthSuffix, parseExplicitEuSize, parseSizeField, productionTicketSize } from '../utils/parse';
 import { brandFamily, isGenericBrand, scoreHiddenGem } from '../utils/gem';
@@ -317,7 +318,16 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     SELECT id, title, brand, gender, size_eu, gallery_version, label_checked_at, label_failures, rl_line, label_origin, label_origin_of_usa_fabric, rl_fit, image_urls, thumbnail_url, stored_photos, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
     FROM products WHERE id = ?
   `).bind(productId).first<LabelRow>();
-  if (!row || (retryMissing && (row.label_checked_at || Number(row.label_failures) >= 3))) return [];
+  if (!row) return [];
+  if (retryMissing) {
+    // Reserve before fetching any images. Reset only after a complete read;
+    // simultaneous deliveries cannot both claim the same remaining attempt.
+    const claim = await env.DB.prepare(`UPDATE products SET label_failures = label_failures + 1
+      WHERE id = ? AND gallery_version = ? AND label_checked_at IS NULL
+        AND label_failures = ? AND label_failures < ?`)
+      .bind(productId, row.gallery_version, row.label_failures, MAX_ATTEMPTS).run();
+    if (!claim.meta.changes) return [];
+  }
 
   let urls: string[] = [];
   try {
@@ -348,7 +358,7 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   // refused), the listing must NOT be marked checked: it stays queued and is
   // retried once its photos are stored.
   let attempted = false;
-  let responded = false;
+  let incomplete = false;
   facts.readings = [];
   // Armani candidates keep reading batches: the boutique label is often not in
   // the first photos read, and stopping at composition+size would miss it.
@@ -366,6 +376,7 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     const batch = numbered.slice(b * BATCH, (b + 1) * BATCH);
     const images = (await Promise.all(batch.map(async p => ({ n: p.n, uri: await uriForPhoto(p) }))))
       .filter((p): p is { n: number; uri: string } => Boolean(p.uri));
+    if (images.length !== batch.length) incomplete = true;
     if (images.length === 0) continue;
     attempted = true;
     try {
@@ -381,8 +392,10 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
         temperature: 0,
       }, { kind: 'label', productId });
       const answer = parseLabelAnswer(result?.response, images.map(p => p.n));
-      if (!answer) continue;
-      responded = true;
+      if (!answer) {
+        incomplete = true;
+        continue;
+      }
       if (!answer.photos.length) continue;
       facts.readings.push(...(answer.readings ?? []));
       const priorSize = sizeFromLabel(facts.size_text);
@@ -407,12 +420,15 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
       if (answer.text) facts.text = facts.text ? `${facts.text} | ${answer.text}` : answer.text;
       facts.photos.push(...answer.photos);
     } catch (error) {
+      incomplete = true;
       console.warn('Label check failed:', error);
     }
   }
 
-  if (!responded && (attempted || retryMissing)) {
-    await markLabelFailure(env, productId, row.gallery_version ?? 0);
+  // An empty answer only means unreadable if every attempted batch worked.
+  // Never apply a correction that a missing batch could contradict.
+  if ((attempted && incomplete) || (!attempted && retryMissing)) {
+    await markLabelFailure(env, productId, row.gallery_version ?? 0, retryMissing);
     throw new Error(attempted ? 'Label inference failed' : 'No photo available');
   }
   if (!attempted) {
@@ -448,10 +464,11 @@ export async function saveLabelFacts(env: Pick<Env, 'DB'>, productId: string, fa
   return result.meta.changes ? corrections : [];
 }
 
-export async function markLabelFailure(env: Pick<Env, 'DB'>, id: string, version: number) {
-  await env.DB.prepare(`UPDATE products SET label_status = 'failed', label_failures = label_failures + 1,
+export async function markLabelFailure(env: Pick<Env, 'DB'>, id: string, version: number, reserved = false) {
+  await env.DB.prepare(`UPDATE products SET label_status = 'failed', label_failures = MIN(?, label_failures + ?),
       review_reason = 'Photo processing failed'
-    WHERE id = ? AND gallery_version = ? AND label_checked_at IS NULL`).bind(id, version).run();
+    WHERE id = ? AND gallery_version = ? AND label_checked_at IS NULL`)
+    .bind(MAX_ATTEMPTS, reserved ? 0 : 1, id, version).run();
 }
 
 // Legacy rows may already contain corrected values. Recover the original claim

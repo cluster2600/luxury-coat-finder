@@ -115,7 +115,7 @@ export async function fetchPhotoBytes(
 }
 
 /** Copies up to MAX_STORED_PHOTOS of a listing's photos into R2. Returns the stored keys. */
-export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string, sourceUrls: string[], version = 0): Promise<string[]> {
+export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string, sourceUrls: string[], version: number): Promise<string[]> {
   const keys: string[] = [];
   // Cache the cover and tail first: care and size tickets are usually last.
   const order = [...new Set([0, ...sourceUrls.map((_, i) => i).reverse()])].slice(0, MAX_STORED_PHOTOS).sort((a,b) => a - b);

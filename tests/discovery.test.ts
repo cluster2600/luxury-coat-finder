@@ -7,10 +7,11 @@ import { readTickets, transcribe } from '../scripts/local/vision.mjs';
 import { meRoute } from '../src/worker/routes/me';
 import { mcpRoute } from '../src/worker/routes/mcp';
 import { productsRoute, searchProducts } from '../src/worker/routes/products';
-import { saveProduct, enrichProduct, processScrapeQueue } from '../src/worker/services/scraper';
+import { saveProduct, enrichProduct, enqueueEnrich, processScrapeQueue } from '../src/worker/services/scraper';
 import { applyLabelCheck, saveLabelFacts } from '../src/worker/services/labels';
-import { evaluateAfterLabelCheck } from '../src/worker/services/alerts';
+import { evaluateAfterLabelCheck, evaluateBatchAlerts } from '../src/worker/services/alerts';
 import { DEFAULT_PREFERENCES, savePreferences } from '../src/worker/services/preferences';
+import { indexListings } from '../src/worker/services/semantic';
 import { runMaintenance } from '../src/worker/services/maintenance';
 import { refreshMarket } from '../src/worker/services/market';
 import { tailors, priorityNames } from '../src/tailors';
@@ -34,6 +35,7 @@ let env: ReturnType<typeof openLocal>;
 const get = () => env.db.prepare('SELECT * FROM products WHERE id=?').get(id);
 const alerts = () => env.db.prepare('SELECT kind FROM alerts ORDER BY rowid').all().map(r => r.kind);
 const save = (values = {}) => saveProduct({ ...card(), ...values }, 'vinted', env, prices);
+const photoStore = () => ({ get: async () => ({ arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) });
 beforeEach(async () => {
   env = openLocal(':memory:');
   await env.CACHE.put('fx:to-chf:v1', JSON.stringify(prices), { expirationTtl: 500 });
@@ -286,6 +288,78 @@ describe('listing → search → alert', () => {
       .toMatchObject({ suit_set: 'jacket', comparable_cents: null, comparable_count: null });
   });
 
+  it('bounds hosted comparison writes and resumes after the last change without truncating peers', async () => {
+    env.db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1440)
+      INSERT INTO products(id, platform_id, external_id, title, url, thumbnail_url, brand, garment, suit_set, gender, condition, price_chf_cents)
+      SELECT 'vinted:'||i, 'vinted', i, 'Suit', 'url'||i, 'photo'||i, 'Kiton', 'suit', 'complete', 'men', 'good', i*100 FROM n`);
+    const cloud = { ...env, LOCAL_MODE: false };
+    const written = () => env.db.prepare('SELECT count(*) n FROM products WHERE comparable_count=1439').get().n;
+    const first = await refreshMarket(cloud);
+    expect(first).toBe(150);
+    expect(written()).toBe(first);
+    expect(get().comparable_cents).toBe(72100);
+    // Churn on already-processed rows must not starve the rest of the group.
+    env.db.exec('UPDATE products SET comparable_cents=NULL, comparable_count=NULL WHERE comparable_count IS NOT NULL');
+    expect(await refreshMarket(cloud)).toBe(150);
+    expect(get().comparable_cents).toBeNull();
+    for (let n = 0; n < 9; n++) expect(await refreshMarket(cloud)).toBeLessThanOrEqual(150);
+    expect(written()).toBe(1440);
+    expect(get().comparable_cents).toBe(72100);
+    expect(await refreshMarket(cloud)).toBe(0);
+  });
+
+  it('delivers saved price and sold events once and ends retries after three webhook failures', async () => {
+    const post = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', post);
+    const cloud = { ...env, LOCAL_MODE: false, ALERT_WEBHOOK_URL: 'https://notify.example.test/' };
+    await save();
+    env.db.exec("INSERT INTO saved_products(id,user_id,product_id) VALUES ('saved','me','vinted:1')");
+    const write = available => saveProduct({ ...card('1', 150), available }, 'vinted', cloud, prices);
+    await write(true);
+    await write(true);
+    await write(false);
+    await write(false);
+    expect(post.mock.calls.map(([, options]) => options.headers.Title)).toEqual(['Price drop', 'Saved item sold']);
+    post.mockRejectedValue(new Error('Delivery unavailable'));
+    await saveProduct(card('2'), 'vinted', cloud, prices);
+    for (let n = 0; n < 3; n++) {
+      env.db.exec("UPDATE alerts SET notify_after = '2000-01-01' WHERE notify_after IS NOT NULL");
+      await evaluateBatchAlerts(cloud, []);
+    }
+    expect(post).toHaveBeenCalledTimes(5);
+    expect(env.db.prepare("SELECT notify_attempts, notified_at, notify_after FROM alerts WHERE product_id='vinted:2'").get())
+      .toEqual({ notify_attempts: 3, notified_at: null, notify_after: null });
+  });
+
+  it('resumes undelivered alerts, rechecks matches and never resends successful or disabled alerts', async () => {
+    const post = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', post);
+    const cloud = { ...env, LOCAL_MODE: false, ALERT_WEBHOOK_URL: 'https://notify.example.test/', SCRAPE_QUEUE: { sendBatch: vi.fn() } };
+    const changes = [{ id, previousPriceChfCents: null, wasSold: false }];
+    await saveProduct(card(), 'vinted', cloud, prices);
+    expect(post).toHaveBeenCalledOnce();
+    await evaluateBatchAlerts(cloud, changes);
+    expect(post).toHaveBeenCalledOnce();
+    env.db.exec("UPDATE alerts SET notify_after = '2000-01-01'");
+    await Promise.all([runMaintenance(cloud), runMaintenance(cloud)]);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(env.db.prepare('SELECT notified_at FROM alerts').get().notified_at).toBeTruthy();
+    await evaluateBatchAlerts(cloud, changes);
+    expect(post).toHaveBeenCalledTimes(2);
+    await savePreferences(env, { ...DEFAULT_PREFERENCES, notificationsEnabled: false });
+    await saveProduct(card('2'), 'vinted', cloud, prices);
+    await savePreferences(env, DEFAULT_PREFERENCES);
+    post.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await saveProduct(card('3'), 'vinted', cloud, prices);
+    env.db.exec("UPDATE products SET size_length='R' WHERE id='vinted:3'");
+    env.db.exec("UPDATE alerts SET notify_after='2000-01-01' WHERE product_id='vinted:3'");
+    await runMaintenance(cloud);
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(alerts()).toEqual(['new_match', 'new_match', 'new_match']);
+    expect(env.db.prepare('SELECT count(notify_after) n FROM alerts').get().n).toBe(0);
+  });
+
   it('uses three other live comparable asks and removes the estimate after a peer sells', async () => {
     for (const [i, price] of [100, 200, 300, 500, 5].entries()) await save(card(String(i+1), price));
     env.db.exec("UPDATE products SET duplicate_of='vinted:2' WHERE id='vinted:5'");
@@ -348,6 +422,127 @@ describe('photographic evidence', () => {
     expect(JSON.parse(get().armani_date)).toMatchObject({ from: 1983, to: 2005, photos: [2] });
     await save({ images: [photo.replace('03_shirt','04_different')] });
     expect(get()).toMatchObject({ gallery_version: 1, label_facts: null, enriched_at: null });
+  });
+
+  it('reserves the final label attempt before concurrent jobs can spend it twice', async () => {
+    await save({ images: Array.from({ length: 12 }, (_, i) => 'photo-' + i) });
+    env.db.exec('UPDATE products SET label_failures=2');
+    const run = vi.fn().mockResolvedValue({ response: null });
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run }, PHOTOS: photoStore() };
+    const results = await Promise.allSettled([applyLabelCheck(cloud, id, true), applyLabelCheck(cloud, id, true)]);
+    expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(get()).toMatchObject({ label_failures: 3, label_checked_at: null, label_status: 'failed' });
+    await applyLabelCheck(cloud, id, true);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])('retries an incomplete label read without publishing partial corrections (legible: %s)', async legible => {
+    await save({ images: Array.from({ length: 8 }, (_, i) => 'photo-' + i) });
+    const answer = { labels: legible ? [{ photo: 8, kind: 'size', text: 'IT 54R' }] : [], size_text: legible ? 'IT 54R' : null };
+    const run = vi.fn().mockResolvedValueOnce({ response: answer }).mockResolvedValueOnce({ response: null })
+      .mockResolvedValue({ response: { labels: [] } });
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run }, PHOTOS: photoStore() };
+    await expect(applyLabelCheck(cloud, id, true)).rejects.toThrow('Label inference failed');
+    expect(get()).toMatchObject({ label_checked_at: null, label_status: 'failed', label_failures: 1, size_eu: '52' });
+    await applyLabelCheck(cloud, id, true);
+    expect(get()).toMatchObject({ label_status: 'unreadable', label_failures: 0 });
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it('limits style attempts per gallery at scheduling and delivery, then accepts a replacement', async () => {
+    await save({ available: true });
+    const run = vi.fn().mockResolvedValue({ response: null });
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run }, PHOTOS: photoStore(), SCRAPE_QUEUE: { sendBatch: vi.fn() } };
+    const check = () => processScrapeQueue({ kind: 'style', productId: id }, cloud);
+    for (let n = 0; n < 3; n++) await expect(check()).rejects.toThrow('No usable style response');
+    expect((await runMaintenance(cloud)).queuedStyle).toBe(0);
+    await check();
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(get().style_checked_at).toBeNull();
+    await save({ available: true, images: ['replacement'] });
+    expect((await runMaintenance(cloud)).queuedStyle).toBe(1);
+    run.mockResolvedValue({ response: { closure: 'double', confidence: 1 } });
+    await check();
+    await check();
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(get().style_checked_at).toBeTruthy();
+  });
+
+  it('keeps a late card batch from reusing a gallery version for different photos and prices', async () => {
+    await save();
+    env.db.exec("INSERT INTO saved_products(id,user_id,product_id) VALUES ('saved','me','vinted:1')");
+    const batch = env.DB.batch.bind(env.DB);
+    vi.spyOn(env.DB, 'batch').mockImplementationOnce(async writes => {
+      await save({ images: ['newer'] });
+      return batch(writes);
+    });
+    await save({ ...card('1', 90), images: ['delayed'] });
+    expect(get()).toMatchObject({ gallery_version: 1, image_urls: '["newer"]', price_current_cents: 20000 });
+    expect(env.db.prepare('SELECT count(*) n FROM price_history').get().n).toBe(1);
+    expect(alerts()).toEqual(['new_match']);
+  });
+
+  it('stores visual checks under their captured gallery and discards superseded responses', async () => {
+    await save({ available: true, title: 'Kiton cashmere overcoat', description: null });
+    await save({ available: true, title: 'Kiton cashmere overcoat', description: null, images: ['https://example.org/a.jpg'] });
+    const put = vi.fn();
+    const run = vi.fn(async () => {
+      await save({ available: true, title: 'Kiton cashmere overcoat', description: null, images: ['https://example.org/b.jpg'] });
+      return { response: { garment_type: 'book', color: 'black', confidence: 1 } };
+    });
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1,2,3]), { headers: { 'Content-Type': 'image/jpeg' } }));
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run }, PHOTOS: { ...photoStore(), put } };
+    await processScrapeQueue({ kind: 'visual', productId: id }, cloud);
+    expect(put.mock.calls[0][0]).toBe('photos/vinted:1/v1/0');
+    expect(run).toHaveBeenCalledOnce();
+    expect(get()).toMatchObject({ gallery_version: 2, stored_photos: null, visual_facts: null, visual_checked_at: null,
+      cut: null, is_coat: 1, is_black: 0 });
+  });
+
+  it('keeps the new visual verdict when a detail read expands the gallery', async () => {
+    const title = 'Kiton cashmere overcoat';
+    await save({ title, description: null });
+    env.db.exec("UPDATE products SET cut='short', is_coat=0, is_black=1, color_primary='black'");
+    const governor = { acquire: async () => ({ ok: true, waitMs: 0 }), report: vi.fn() };
+    const body = { text: 'Buy now\nSize: 42L\nDescription: ' + 'Fine tailoring. '.repeat(24),
+      html: '<h1>' + title + '</h1><img data-testid="item-photo-1--img" src="https://images1.vinted.net/new.jpg">' };
+    const run = vi.fn().mockResolvedValueOnce({ response: null })
+      .mockResolvedValueOnce({ response: { garment_type: 'coat', color: 'navy', confidence: 1 } });
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1,2,3]), { headers: { 'Content-Type': 'image/jpeg' } }));
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run }, GOVERNOR: { idFromName: x => x, get: () => governor },
+      BROWSER: { quickAction: async () => Response.json({ result: [{ results: [body] }] }) } };
+    await enrichProduct(cloud, id, { throwOnFailure: true, rates: prices });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(get()).toMatchObject({ gallery_version: 1, is_coat: 1, cut: null, is_black: 0 });
+    expect(get().visual_checked_at).toBeTruthy();
+    expect(JSON.parse(get().visual_facts)).toMatchObject({ color: 'navy' });
+  });
+
+  it('ignores a photo length prediction if a newer gallery arrived during inference', async () => {
+    const coat = { title: 'Kiton cashmere overcoat', description: null };
+    await save(coat);
+    const classify = vi.fn(async () => {
+      await save({ ...coat, images: ['replacement'] });
+      return Response.json({ results: [{ best: 'short', margin: 1 }] });
+    });
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1,2,3]), { headers: { 'Content-Type': 'image/jpeg' } }));
+    const cloud = { ...env, LOCAL_MODE: false, FASHION_MODEL: { fetch: classify } };
+    await processScrapeQueue({ kind: 'length', productId: id }, cloud);
+    expect(classify).toHaveBeenCalled();
+    expect(get()).toMatchObject({ gallery_version: 1, photo_length_checked_at: null, photo_length: null, cut: null });
+  });
+
+  it('rebuilds coat eligibility and colour from seller text when only the cover changes', async () => {
+    const coat = { title: 'Kiton cashmere overcoat', description: null };
+    await save({ ...coat, available: true });
+    env.db.exec("UPDATE products SET visual_checked_at=datetime('now'), visual_facts='{}', cut='short', is_coat=0, " +
+      "is_black=1, color_primary='black', color_hex='#000000', color_score=0");
+    await save({ ...coat, images: ['replacement'] });
+    expect(get()).toMatchObject({ gallery_version: 1, is_coat: 1, cut: null, is_black: 0, color_primary: null,
+      color_hex: null, color_score: 1, visual_checked_at: null, visual_facts: null });
+    await save({ ...coat, available: true, images: ['another'], description: 'Black, back length 124 cm' });
+    expect(get()).toMatchObject({ is_coat: 1, is_black: 1, length_cm: 124, cut: 'long' });
   });
 
   it('does not reward the seller for an outage or conflate it with an unreadable label', async () => {
@@ -571,7 +766,7 @@ describe('free discovery and maintenance', () => {
   it.each(['title', 'vector'])('checks complete suits across platforms during the %s duplicate sweep', async mode => {
     await save();
     const other = { ...card('2'), url: 'https://www.grailed.com/listings/2' };
-    if (mode === 'vector') other.title = 'Armani black two piece suit with matching trousers';
+    if (mode === 'vector') other.title = 'Armani black double breasted two piece suit with matching trousers';
     await saveProduct(other, 'grailed', env, prices);
     await save({ ...card('3'), sizeField: '42R', title: card().title.replace('42L', '42R') });
     expect(get()).toMatchObject({ is_coat: 0, garment: 'suit', suit_set: 'complete' });
@@ -585,6 +780,136 @@ describe('free discovery and maintenance', () => {
     expect(get().duplicate_of).toBe('grailed:2');
     expect(env.db.prepare("SELECT duplicate_of FROM products WHERE id='vinted:3'").get().duplicate_of).toBeNull();
     expect((await runMaintenance(context)).duplicatesMerged).toBe(0);
+  });
+
+  it.each(['title', 'vector', 'index'])('keeps distinct suits visible during %s matching', async mode => {
+    await save();
+    await saveProduct({ ...card('2'), url: 'https://www.grailed.com/listings/2' }, 'grailed', env, prices);
+    const query = vi.fn(async () => ({ matches: [{ score: 1, metadata: { productId: 'grailed:2', platform: 'grailed' } }] }));
+    const cloud = { ...env, LOCAL_MODE: false, SCRAPE_QUEUE: { sendBatch: vi.fn() },
+      AI: { run: async () => ({ data: [[1]] }) },
+      VECTORIZE: { getByIds: async () => [{ values: [1] }], upsert: vi.fn(), query } };
+    if (mode === 'vector') {
+      env.db.exec("UPDATE products SET embedded_at=datetime('now'), title='Other title' WHERE id='vinted:1'");
+    }
+    for (const difference of ["closure='single'", "gender='women'", 'size_length=NULL', 'closure=NULL']) {
+      env.db.exec("UPDATE products SET closure='double', gender='men', size_length='L'");
+      env.db.exec("UPDATE products SET " + difference + " WHERE id='grailed:2'");
+      if (mode === 'index') await indexListings(cloud, [id]);
+      else await runMaintenance(mode === 'vector' ? cloud : env);
+      expect(env.db.prepare('SELECT count(duplicate_of) n FROM products').get().n, difference).toBe(0);
+    }
+    if (mode !== 'title') expect(query).toHaveBeenCalled();
+  });
+
+  it.each(["suit_set='jacket'", "garment='coat'", "size_eu='54'", 'size_length=NULL', "closure='single'", "gender='women'"])(
+    'restores a hidden suit when its active keeper changes: %s', async evidence => {
+      await save();
+      await saveProduct({ ...card('2'), url: 'https://www.grailed.com/listings/2' }, 'grailed', env, prices);
+      await runMaintenance(env);
+      expect(get().duplicate_of).toBe('grailed:2');
+      env.db.exec("UPDATE products SET " + evidence + " WHERE id='grailed:2'");
+      await runMaintenance(env);
+      expect(get().duplicate_of).toBeNull();
+    });
+
+  it('paces saved listings after a successful read, including card jobs and redelivery', async () => {
+    await save();
+    env.db.exec("INSERT INTO saved_products(id,user_id,product_id) VALUES ('saved','me','vinted:1')");
+    const governor = { acquire: async () => ({ ok: true, waitMs: 0 }), report: vi.fn() };
+    const quickAction = vi.fn(async () => Response.json({ result: [{ results: [{
+      text: 'Buy now\nSize: 42L\nDescription: Matching trousers.\n' + 'Italian tailoring. '.repeat(20),
+      html: '<h1>Italian two-piece suit 42L</h1>',
+    }] }] }));
+    const cloud = { ...env, LOCAL_MODE: false, BROWSER: { quickAction }, SCRAPE_QUEUE: { sendBatch: vi.fn() },
+      AI: { run: vi.fn() }, GOVERNOR: { idFromName: x => x, get: () => governor } };
+    expect(await enqueueEnrich(cloud, 'vinted', [id])).toEqual([]);
+    expect((await runMaintenance(cloud)).queuedRechecks).toBe(1);
+    const deliver = () => processScrapeQueue({ kind: 'enrich', productId: id }, cloud);
+    await deliver();
+    expect(get().enriched_at).toBeTruthy();
+    await deliver();
+    expect(quickAction).toHaveBeenCalledOnce();
+    expect(env.db.prepare("SELECT count(*) n FROM discovery_attempts WHERE kind='saved'").get().n).toBe(0);
+    env.db.exec("UPDATE products SET enriched_at='2000-01-01', enrich_queued_at='2000-01-01'");
+    expect((await runMaintenance(cloud)).queuedRechecks).toBe(1);
+    await deliver();
+    expect(quickAction).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['structured', 'text', 'removed'])('discards a delayed %s detail response after a gallery change', async kind => {
+    const coat = { title: 'Kiton cashmere overcoat', description: null, sizeField: '52' };
+    await save(coat);
+    const offer = { '@type': 'Product', name: 'Italian two-piece suit 42L', image: card().images, url: card().url,
+      offers: { availability: 'InStock', priceCurrency: 'CHF', price: 90 } };
+    const body = { text: 'Buy now\nSize: 42L\nDescription: Matching trousers.\n' + 'Italian tailoring. '.repeat(20),
+      html: kind === 'removed' ? '<h1>Page not found</h1>' : '<h1>Italian two-piece suit 42L</h1>' };
+    const governor = { acquire: async () => ({ ok: true, waitMs: 0 }), report: vi.fn() };
+    const cloud = { ...env, LOCAL_MODE: false, AI: { run: vi.fn() }, GOVERNOR: { idFromName: x => x, get: () => governor },
+      BROWSER: { quickAction: async () => {
+        await save({ ...coat, images: ['replacement'] });
+        return Response.json({ result: [{ results: [body] },
+          { results: kind === 'structured' ? [{ text: JSON.stringify(offer) }] : [] }] });
+      } } };
+    const before = alerts();
+    await enrichProduct(cloud, id, { throwOnFailure: true, rates: prices });
+    expect(get()).toMatchObject({ gallery_version: 1, image_urls: '["replacement"]', title: coat.title,
+      enriched_at: null, is_sold: 0, price_current_cents: 20000 });
+    expect(env.db.prepare('SELECT count(*) n FROM price_history').get().n).toBe(1);
+    expect(alerts()).toEqual(before);
+  });
+
+  it('paces saved rechecks daily, including inactive items, and stops after three failed reads', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await save();
+      env.db.exec("INSERT INTO saved_products(id,user_id,product_id) VALUES ('saved','me','vinted:1')");
+      env.db.exec('UPDATE products SET is_active=0');
+      const governor = { acquire: async () => ({ ok: true, waitMs: 0 }), report: vi.fn() };
+      const quickAction = vi.fn().mockRejectedValue(Error('offline'));
+      const cloud = { ...env, LOCAL_MODE: false, SCRAPE_QUEUE: { sendBatch: vi.fn() }, BROWSER: { quickAction },
+        GOVERNOR: { idFromName: x => x, get: () => governor } };
+      const advance = (hours: number) => vi.setSystemTime(Date.now() + hours * 3600_000);
+      const deliver = () => processScrapeQueue({ kind: 'enrich', productId: id }, cloud);
+      for (let i = 0; i < 3; i++) {
+        expect((await runMaintenance(cloud)).queuedRechecks).toBe(1);
+        await expect(deliver()).rejects.toThrow();
+        const reads = quickAction.mock.calls.length;
+        await deliver();
+        expect(quickAction).toHaveBeenCalledTimes(reads);
+        advance(6);
+        expect((await runMaintenance(cloud)).queuedRechecks).toBe(0);
+        advance(19);
+      }
+      expect((await runMaintenance(cloud)).queuedRechecks).toBe(0);
+      expect(get()).toMatchObject({ enriched_at: null, is_active: 0 });
+      await save({ images: ['replacement'] });
+      expect((await runMaintenance(cloud)).queuedRechecks).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never alerts from a Grailed URL slug after a failed import and leaves the key for a real match', async () => {
+    const { url } = env.db.prepare('SELECT url FROM shop_finds WHERE id=305').get();
+    env.db.exec("INSERT INTO scrape_jobs(id,platform_id,job_type,status) VALUES('import','grailed','detail','pending')");
+    const acquire = vi.fn().mockRejectedValue(Error('offline'));
+    const cloud = { ...env, LOCAL_MODE: false, GOVERNOR: { idFromName: x => x, get: () => ({ acquire, report: vi.fn() }) } };
+    const job = { kind: 'detail', platformId: 'grailed', jobId: 'import', searchQuery: url, searchParams: { productUrl: url } };
+    await processScrapeQueue(job, cloud);
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(alerts()).toEqual([]);
+    expect(env.db.prepare("SELECT status FROM scrape_jobs WHERE id='import'").get().status).toBe('failed');
+    expect(env.db.prepare("SELECT is_active FROM products WHERE id='grailed:99055307'").get().is_active).toBe(0);
+
+    env.db.exec("INSERT INTO scrape_jobs(id,platform_id,job_type,status) VALUES('retry','grailed','detail','pending')");
+    acquire.mockResolvedValue({ ok: true, waitMs: 0 });
+    const body = { text: 'Buy now\nSize: 42L\nDescription: Matching trousers. ' + 'Fine tailoring. '.repeat(25),
+      html: '<h1>Italian double-breasted two-piece suit 42L</h1>' };
+    await processScrapeQueue({ ...job, jobId: 'retry' }, { ...cloud, AI: { run: vi.fn() },
+      BROWSER: { quickAction: async () => Response.json({ result: [{ results: [body] }] }) } });
+    expect(env.db.prepare("SELECT status FROM scrape_jobs WHERE id='retry'").get().status).toBe('completed');
+    expect(alerts()).toEqual(['new_match']);
   });
 
   it('keeps saved suits in the enrichment queue just once across overlapping maintenance runs', async () => {
@@ -692,7 +1017,10 @@ describe('free discovery and maintenance', () => {
     expect(await run('vinted is paused after a block')).toMatchObject({ searches: 1, categoryPages: 0 });
   });
 
-  it('keeps a full 12-page schedule inside a single platform D1 budget, even with new cards', async () => {
+  it.each([false, true])('keeps 12 new pages inside the platform request budget (all match: %s)', async matching => {
+    const post = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', post);
+    const title = matching ? 'Vintage Italian two-piece suit 42L' : 'Vintage Italian suit 42R';
     const createBatch = vi.fn(async () => ({ errors: [] }));
     await scheduledScrape({ cron: '0 */6 * * *', scheduledTime: 21600000 }, { SCRAPE_RUN: { createBatch } });
     const runs = createBatch.mock.calls[0][0].instances;
@@ -703,13 +1031,13 @@ describe('free discovery and maintenance', () => {
     let page = 0;
     const browser = { quickAction: async () => {
       const cards = Array.from({ length: 120 }, (_, i) => ({
-        html: `<a href="/items/${page * 120 + i}-suit"><img alt="Vintage Italian suit 42R, Brand: Vintage, Size: 42R"><span data-testid="p--price-text">CHF 200</span></a>`,
+        html: `<a href="/items/${page * 120 + i}-suit"><img alt="${title}, Brand: Vintage, Size: ${matching ? "42L" : "42R"}"><span data-testid="p--price-text">CHF 200</span></a>`,
         text: '', attributes: [],
       }));
       cards.push({ ...cards[0], html: cards[0].html.replace('-suit"', '-alternate-slug"') });
       return Response.json({ result: [{ results: cards }] });
     } };
-    const cloud = { ...env, LOCAL_MODE: false, BROWSER: browser,
+    const cloud = { ...env, LOCAL_MODE: false, BROWSER: browser, ALERT_WEBHOOK_URL: 'https://notify.example.test/',
       GOVERNOR: { idFromName: x => x, get: () => governor } };
     const batches = vi.spyOn(env.DB, 'batch');
     const queries = vi.spyOn(env.DB, 'prepare');
@@ -721,6 +1049,12 @@ describe('free discovery and maintenance', () => {
     }
     expect(env.db.prepare("SELECT count(*) n FROM scrape_jobs WHERE status='completed'").get().n).toBe(12);
     expect(env.db.prepare('SELECT count(*) n FROM price_history').get().n).toBe(1440);
+    expect(alerts()).toHaveLength(matching ? 1440 : 0);
+    expect(post.mock.calls.length).toBeLessThanOrEqual(12 * 5);
+    if (matching) {
+      expect(post.mock.calls.length).toBeGreaterThan(0);
+      expect(env.db.prepare('SELECT count(notify_after) n FROM alerts').get().n).toBe(1440 - post.mock.calls.length);
+    }
     // Each batch, however many statements it contains, uses one D1 request.
     const batched = batches.mock.calls.reduce((n, [items]) => n + items.length, 0);
     expect(queries.mock.calls.length - batched + batches.mock.calls.length).toBeLessThan(500);

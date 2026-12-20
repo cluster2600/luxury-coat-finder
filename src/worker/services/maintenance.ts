@@ -4,9 +4,10 @@ import { getRatesToChf } from '../utils/fx';
 import { reconcileLabel, type LabelFacts, type LabelRow } from './labels';
 import { enqueueEnrich, updateEvidence } from './scraper';
 import { OWNER_ID } from './preferences';
+import { MAX_ATTEMPTS, savedCutoff } from './attempts';
 import { refreshMarket } from './market';
 import { evaluateBatchAlerts } from './alerts';
-import { isDuplicatePair, pickDuplicateKeeper, similarToScored, titleSimilarity, type DuplicateKeeperRow } from './semantic';
+import { isDuplicatePair, markDuplicate, releaseInvalidDuplicates, pickDuplicateKeeper, similarToScored, titleSimilarity, type DuplicateKeeperRow } from './semantic';
 
 /** Listings not seen in a search for this long are treated as gone. */
 const EXPIRE_AFTER_DAYS = 21;
@@ -118,8 +119,8 @@ export async function runMaintenance(
         Object.assign(values, { label_facts: null, label_checked_at: null, label_status: null });
       }
     }
-    return env.DB.prepare(`UPDATE products SET ${Object.keys(values).map(k => k + ' = ?').join(', ')} WHERE id = ?`)
-      .bind(...Object.values(values), row.id);
+    return env.DB.prepare(`UPDATE products SET ${Object.keys(values).map(k => k + ' = ?').join(', ')}
+      WHERE id = ? AND gallery_version = ?`).bind(...Object.values(values), row.id, row.gallery_version);
   });
   for (let i = 0; i < statements.length; i += 75) await env.DB.batch(statements.slice(i, i + 75));
   summary.reclassified = statements.length;
@@ -145,17 +146,22 @@ export async function runMaintenance(
     WHERE is_active = 1 AND last_seen_at < ? AND (enriched_at IS NULL OR enriched_at < ?)
   `).bind(cutoff, cutoff).run();
   summary.expired = expired.meta.changes ?? 0;
+  await releaseInvalidDuplicates(env);
   await evaluateBatchAlerts(env, legacy.results
     .filter(row => row.garment === 'suit' || classifySuit(row.title))
     .map(row => ({ id: row.id, previousPriceChfCents: null, wasSold: false })));
 
-  // 5a. Saved coats: re-read daily for price drops and sold status
+  // 5a. Saved items: re-read daily for price drops and sold status.
+  const due = savedCutoff();
   const saved = await env.DB.prepare(`
     SELECT p.id FROM saved_products s JOIN products p ON p.id = s.product_id
-    WHERE s.user_id = ? AND p.is_sold = 0 AND (p.enriched_at IS NULL OR p.enriched_at < ?)
+    WHERE s.user_id = ? AND p.is_sold = 0 AND (p.enriched_at IS NULL OR p.enriched_at <= ?)
+      AND (p.enrich_queued_at IS NULL OR p.enrich_queued_at <= ?)
+      AND NOT EXISTS (SELECT 1 FROM discovery_attempts a WHERE a.product_id=p.id AND a.kind='saved'
+        AND a.gallery_version=p.gallery_version AND (a.attempts >= ? OR a.attempted_at > ?))
     ORDER BY p.enrich_queued_at, p.enriched_at
     LIMIT ?
-  `).bind(OWNER_ID, isoAgo(20 * 3600_000), recheckLimit).all<{ id: string }>();
+  `).bind(OWNER_ID, due, due, MAX_ATTEMPTS, due, recheckLimit).all<{ id: string }>();
 
   // 5b. Backfill: candidates never read, target fibres first
   const backfill = await env.DB.prepare(`
@@ -283,7 +289,10 @@ export async function runMaintenance(
   // Photo style checks fill gaps left by updateEvidence's text pass.
   const styleChecks = await env.DB.prepare(`
     SELECT id FROM products
-    WHERE style_checked_at IS NULL AND (closure IS NULL OR belted IS NULL OR working_cuffs IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
+    WHERE style_checked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM discovery_attempts a WHERE a.product_id=products.id AND a.kind='style'
+        AND a.gallery_version=products.gallery_version AND a.attempts >= ${MAX_ATTEMPTS})
+      AND (closure IS NULL OR belted IS NULL OR working_cuffs IS NULL) AND enriched_at IS NOT NULL AND is_active = 1 AND is_sold = 0
       AND (gender IS NULL OR gender <> 'women')
       AND (garment = 'suit' OR ((is_coat IS NULL OR is_coat = 1) AND (cut IS NULL OR cut <> 'short') AND is_black = 0))
       AND json_valid(image_urls) AND json_array_length(image_urls) >= 1
@@ -311,7 +320,7 @@ export async function runMaintenance(
   // filed as women's, short, black or not-a-coat can still carry a hidden
   // vicuña or a Milano Vice boutique label, and the label photo is the only
   // place it shows. Failed reads have a three-attempt limit per gallery.
-  const awaitingLabel = `label_checked_at IS NULL AND label_failures < 3
+  const awaitingLabel = `label_checked_at IS NULL AND label_failures < ${MAX_ATTEMPTS}
       AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL
       AND ((json_valid(image_urls) AND json_array_length(image_urls) >= 1) OR stored_photos IS NOT NULL OR thumbnail_url IS NOT NULL)`;
   // A continuous influx of named brands would otherwise starve unbranded
@@ -420,19 +429,14 @@ export async function runMaintenance(
     size_length: string | null;
     garment: string;
     suit_set: string | null;
+    gender: string | null;
+    closure: string | null;
     price_chf_cents: number | null;
     platform_id?: string;
   }
-  await env.DB.prepare(`UPDATE products SET duplicate_of = NULL WHERE duplicate_of IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.id = products.duplicate_of AND p.is_active = 1 AND p.is_sold = 0)`).run();
   const dropped = new Set<string>();
-  const markDuplicate = async (keeperId: string, dropId: string): Promise<boolean> => {
-    const res = await env.DB.prepare('UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL AND is_active = 1')
-      .bind(keeperId, dropId).run();
-    return (res.meta.changes ?? 0) > 0;
-  };
   const dupCandidates = await env.DB.prepare(`
-    SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
+    SELECT id, title, brand, size_eu, size_length, garment, suit_set, gender, closure, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND embedded_at IS NOT NULL
       AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
     ORDER BY embedded_at DESC LIMIT 20
@@ -448,14 +452,14 @@ export async function runMaintenance(
       const matchPlatform = match.platform || match.id.split(':')[0];
       if (matchPlatform === row.id.split(':')[0]) continue;
       const other = await env.DB.prepare(`
-        SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
+        SELECT id, title, brand, size_eu, size_length, garment, suit_set, gender, closure, price_chf_cents, enriched_at, stored_photos, is_active, duplicate_of, is_fabric
         FROM products WHERE id = ? AND is_sold = 0
       `).bind(match.id).first<DupRow & { is_active: number; duplicate_of: string | null; is_fabric: number }>();
       if (!other?.is_active || other.duplicate_of || other.is_fabric) continue;
       if (!isDuplicatePair(row, other, match.score)) continue;
       const keeper = pickDuplicateKeeper(row, other);
       const drop = keeper === row.id ? other.id : row.id;
-      if (await markDuplicate(keeper, drop)) {
+      if (await markDuplicate(env, keeper, drop)) {
         dropped.add(drop);
         summary.duplicatesMerged++;
       }
@@ -465,7 +469,7 @@ export async function runMaintenance(
   // both sizes and both prices known (unknowns are not compatibility), on
   // top of the 0.9 title threshold below.
   const titled = await env.DB.prepare(`
-    SELECT id, platform_id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, enriched_at, stored_photos FROM products
+    SELECT id, platform_id, title, brand, size_eu, size_length, garment, suit_set, gender, closure, price_chf_cents, enriched_at, stored_photos FROM products
     WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND brand IS NOT NULL AND title IS NOT NULL
       AND size_eu IS NOT NULL AND price_chf_cents IS NOT NULL
       AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1) AND is_fabric = 0
@@ -489,7 +493,7 @@ export async function runMaintenance(
         if (!isDuplicatePair(a, b)) continue;
         const keeper = pickDuplicateKeeper(a, b);
         const drop = keeper === a.id ? b.id : a.id;
-        if (await markDuplicate(keeper, drop)) {
+        if (await markDuplicate(env, keeper, drop)) {
           dropped.add(drop);
           summary.duplicatesMerged++;
         }

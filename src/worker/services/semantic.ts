@@ -74,7 +74,7 @@ async function embed(env: Pick<Env, 'AI'>, texts: string[], kind: string): Promi
 export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, productIds: string[]): Promise<{ indexed: number; duplicates: number }> {
   if (productIds.length === 0) return { indexed: 0, duplicates: 0 };
   const rows = await env.DB.prepare(`
-    SELECT id, platform_id, title, brand, description, color_primary, size_eu, size_length, garment, suit_set, price_chf_cents,
+    SELECT id, platform_id, title, brand, description, color_primary, size_eu, size_length, garment, suit_set, gender, closure, price_chf_cents,
       material_cashmere_pct, material_alpaca_pct, material_camel_hair_pct, material_vicuna_pct, material_mohair_pct, material_wool_pct, material_silk_pct,
       enriched_at, stored_photos
     FROM products WHERE is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND id IN (${productIds.map(() => '?').join(',')})
@@ -105,17 +105,14 @@ export async function indexListings(env: Pick<Env, 'AI' | 'DB' | 'VECTORIZE'>, p
       const otherId = String(match.metadata?.productId ?? '');
       const otherPlatform = String(match.metadata?.platform ?? '');
       if (!otherId || otherId === row.id || otherPlatform === row.platform_id || match.score < DUPLICATE_MIN_SCORE) continue;
-      const other = await env.DB.prepare('SELECT id, title, brand, size_eu, size_length, garment, suit_set, price_chf_cents, is_active, enriched_at, stored_photos FROM products WHERE id = ? AND is_sold = 0 AND duplicate_of IS NULL')
+      const other = await env.DB.prepare('SELECT id, title, brand, size_eu, size_length, garment, suit_set, gender, closure, price_chf_cents, is_active, enriched_at, stored_photos FROM products WHERE id = ? AND is_sold = 0 AND duplicate_of IS NULL')
         .bind(otherId)
         .first<DuplicatePairRow & DuplicateKeeperRow & { is_active: number }>();
       if (!other?.is_active) continue;
       if (!isDuplicatePair(row, other, match.score)) continue;
       const keep = pickDuplicateKeeper({ id: row.id, enriched_at: row.enriched_at ?? null, stored_photos: row.stored_photos ?? null }, other);
       const drop = keep === row.id ? other.id : row.id;
-      const marked = await env.DB.prepare(`UPDATE products SET duplicate_of = ? WHERE id = ? AND duplicate_of IS NULL
-        AND EXISTS (SELECT 1 FROM products WHERE id = ? AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL)`)
-        .bind(keep, drop, keep).run();
-      duplicates += marked.meta.changes ?? 0;
+      if (await markDuplicate(env, keep, drop)) duplicates++;
       if (drop === row.id) break;
     }
   }
@@ -166,6 +163,8 @@ export async function similarToScored(
 export interface DuplicatePairRow {
   garment?: string | null;
   suit_set?: string | null;
+  gender?: string | null;
+  closure?: string | null;
   size_length?: string | null;
   brand: string | null;
   title?: string | null;
@@ -190,13 +189,14 @@ export function titleSimilarity(a: string, b: string): number {
 }
 
 /**
- * Are two listings the same coat listed twice? Near-identical embedding
+ * Are two listings the same garment listed twice? Near-identical embedding
  * scores, compatible brand/size, and prices within DUPLICATE_PRICE_RATIO.
  * Brands must match after normalisation, unless the titles are near-identical.
  */
 export function isDuplicatePair(a: DuplicatePairRow, b: DuplicatePairRow, score?: number): boolean {
   if (score !== undefined && score < DUPLICATE_MIN_SCORE) return false;
-  if (a.garment !== b.garment || (a.garment === 'suit' && a.suit_set !== b.suit_set)) return false;
+  if (a.garment !== b.garment) return false;
+  if (a.garment === 'suit' && SUIT_FIELDS.some(key => (a[key] ?? null) !== (b[key] ?? null))) return false;
   if (a.size_length && b.size_length && a.size_length !== b.size_length) return false;
   if (!a.size_eu || !b.size_eu || !a.price_chf_cents || !b.price_chf_cents) return false;
   const brandA = (normaliseBrand(a.brand) ?? '').toLowerCase();
@@ -213,6 +213,27 @@ export function isDuplicatePair(a: DuplicatePairRow, b: DuplicatePairRow, score?
     if (ratio > DUPLICATE_PRICE_RATIO) return false;
   }
   return true;
+}
+
+// Never hide explicit tailoring evidence behind an unknown value. Recheck these
+// fields in the write as a detail or label read may have finished meanwhile.
+const SUIT_FIELDS = ['suit_set', 'size_eu', 'size_length', 'gender', 'closure'] as const;
+const compatibleKeeper = `p.is_active = 1 AND p.is_sold = 0 AND p.duplicate_of IS NULL
+  AND p.platform_id <> products.platform_id AND p.garment IS products.garment
+  AND (p.garment <> 'suit' OR (p.is_fabric = 0 AND products.is_fabric = 0 AND p.size_eu IS NOT NULL
+    AND ${SUIT_FIELDS.map(k => 'p.' + k + ' IS products.' + k).join(' AND ')}))`;
+
+export async function markDuplicate(env: Pick<Env, 'DB'>, keeper: string, drop: string) {
+  const result = await env.DB.prepare(`UPDATE products SET duplicate_of = ?
+    WHERE id = ? AND duplicate_of IS NULL AND is_active = 1 AND is_sold = 0
+      AND EXISTS (SELECT 1 FROM products p WHERE p.id = ? AND ${compatibleKeeper})`)
+    .bind(keeper, drop, keeper).run();
+  return Boolean(result.meta.changes);
+}
+
+export async function releaseInvalidDuplicates(env: Pick<Env, 'DB'>) {
+  await env.DB.prepare(`UPDATE products SET duplicate_of = NULL WHERE duplicate_of IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.id = products.duplicate_of AND ${compatibleKeeper})`).run();
 }
 
 export interface DuplicateKeeperRow {

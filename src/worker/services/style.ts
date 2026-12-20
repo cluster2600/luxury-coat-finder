@@ -1,4 +1,5 @@
 import type { Env } from '../types';
+import { reserveAttempt } from './attempts';
 import { runAi } from '../utils/ai';
 import { detectBelted, detectClosure, detectWorkingCuffs } from '../utils/parse';
 import { labelPhoto } from './labels';
@@ -79,7 +80,7 @@ export async function applyStyleCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   const row = await env.DB.prepare('SELECT id, garment, closure, belted, fur_collar, fur_lining, fur_kind, working_cuffs, image_urls, stored_photos, gallery_version FROM products WHERE id = ?')
     .bind(productId)
     .first<{ id: string; garment: string | null; closure: string | null; belted: number | null; fur_collar: number | null; fur_lining: number | null; fur_kind: string | null; working_cuffs: number | null; image_urls: string | null; stored_photos?: string | null; gallery_version: number }>();
-  if (!row) return null;
+  if (!row || !await reserveAttempt(env, productId, row.gallery_version, 'style')) return null;
   let urls: string[] = [];
   try {
     urls = JSON.parse(row.image_urls || '[]');
@@ -137,8 +138,8 @@ export async function applyStyleCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   }
   if ((updates.fur_collar === 1 || updates.fur_lining === 1) && !row.fur_kind) updates.fur_kind = 'fur';
   const keys = Object.keys(updates);
-  await env.DB.prepare(`UPDATE products SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ? AND gallery_version = ?`)
+  const result = await env.DB.prepare(`UPDATE products SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ? AND gallery_version = ?`)
     .bind(...Object.values(updates), productId, row.gallery_version)
     .run();
-  return facts;
+  return result.meta.changes ? facts : null;
 }

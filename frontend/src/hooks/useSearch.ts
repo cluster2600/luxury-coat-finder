@@ -63,6 +63,9 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
       abortControllerRef.current.abort();
     }
     const { signal } = abortControllerRef.current = new AbortController();
+    // A replacement starts a new result set, even if page one fails.
+    // Only pagination may retain a previous page for retry.
+    setResults(null);
     setFilters(searchFilters);
 
     setIsLoading(true);
@@ -105,6 +108,7 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
   const loadMore = useCallback(async () => {
     if (!results || isLoading || results.page >= results.totalPages) return;
     
+    setError(null);
     const nextPage = results.page + 1;
     const { signal } = abortControllerRef.current = new AbortController();
     setIsLoading(true);
@@ -189,6 +193,7 @@ export function useSearch(initialFilters?: Partial<SearchFilters>) {
     setIsLoading(false);
     setFilters(DEFAULT_FILTERS);
     setResults(null);
+    setError(null);
     setHasSearched(false);
     window.history.replaceState(window.history.state, '', '/search');
   }, []);

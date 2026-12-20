@@ -4,7 +4,7 @@ import { isGenericBrand } from '../utils/gem';
 import { photoIdentity } from './photos';
 
 /** Median asking price of *other* comparable listings, never a sold valuation. */
-export async function refreshMarket(env: Pick<Env, 'DB'>) {
+export async function refreshMarket(env: Pick<Env, 'DB' | 'LOCAL_MODE'>) {
   const { results } = await env.DB.prepare(`
     SELECT id, lower(trim(brand)) AS brand, garment, suit_set, price_chf_cents AS price,
       comparable_cents AS median, comparable_count AS peers, condition, gender, rl_line,
@@ -45,18 +45,36 @@ export async function refreshMarket(env: Pick<Env, 'DB'>) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(row);
   }
-  const writes = [];
+  const changes = [];
   for (const rows of groups.values()) {
     const n = rows.length - 1;
     for (const [i, row] of rows.entries()) {
       const other = (j: number) => rows[j < i ? j : j + 1].price;
       const median = n >= 3 ? Math.round((other(Math.floor((n - 1) / 2)) + other(Math.floor(n / 2))) / 2) : null;
       if (row.median !== median || row.peers !== (median ? n : null)) {
-        writes.push(env.DB.prepare('UPDATE products SET comparable_cents = ?, comparable_count = ? WHERE id = ?')
-          .bind(median, median ? n : null, row.id));
+        changes.push({ id: row.id, median, count: median ? n : null });
       }
     }
   }
+  // Medians require complete peer groups. Limit only the changed rows we
+  // write and rotate by a stable key, even when the cheapest prices churn.
+  const limit = 150;
+  let pending = changes;
+  if (!env.LOCAL_MODE && changes.length > limit) {
+    const last = await env.DB.prepare('SELECT last_product FROM market_progress WHERE id = 1')
+      .first<string>('last_product') ?? '';
+    changes.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const start = Math.max(0, changes.findIndex(row => row.id > last));
+    pending = changes.slice(start, start + limit);
+    if (pending.length < limit) pending.push(...changes.slice(0, limit - pending.length));
+  }
+  const writes = pending.map(({ id, median, count }) =>
+    env.DB.prepare('UPDATE products SET comparable_cents = ?, comparable_count = ? WHERE id = ?')
+      .bind(median, count, id));
+  if (pending.length < changes.length) {
+    writes.push(env.DB.prepare(`INSERT INTO market_progress(id, last_product) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET last_product = excluded.last_product`).bind(pending[pending.length - 1].id));
+  }
   for (let i = 0; i < writes.length; i += 75) await env.DB.batch(writes.slice(i, i + 75));
-  return writes.length;
+  return pending.length;
 }
