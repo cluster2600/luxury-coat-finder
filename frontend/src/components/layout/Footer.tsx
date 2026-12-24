@@ -7,18 +7,20 @@ interface FooterProps {
 
 export const Footer = ({ className }: FooterProps) => {
   const navigation = {
-    'Find coats': [
+    'Browse': [
+      { label: 'Armani suits', href: '/search?garment=suit&q=armani&sizeEu=52' },
       { label: 'Cashmere', href: '/search?materials=cashmere' },
       { label: 'Alpaca', href: '/search?materials=alpaca' },
       { label: 'Vicuña', href: '/search?materials=vicuna' },
       { label: 'Camel hair', href: '/search?materials=camel_hair' },
     ],
     'Your finder': [
-      { label: 'Saved coats', href: '/saved' },
+      { label: 'Saved items', href: '/saved' },
       { label: 'Alerts', href: '/alerts' },
       { label: 'Preferences', href: '/preferences' },
     ],
     'About': [
+      { label: 'Shop directory', href: '/shops' },
       { label: 'Platforms', href: '/platforms' },
       { label: 'Guide', href: '/guide' },
       { label: 'About', href: '/about' },
@@ -40,7 +42,7 @@ export const Footer = ({ className }: FooterProps) => {
               <span className="font-serif text-2xl font-bold text-white">Luxury Coat Finder</span>
             </Link>
             <p className="text-luxury-400 max-w-xs text-sm">
-              A personal search tool for long cashmere, alpaca, vicuña and camel hair coats on a few resale sites.
+              Find fine-fibre coats and vintage suits across resale sites.
               Listings link to the original site; check details there before buying.
             </p>
           </div>

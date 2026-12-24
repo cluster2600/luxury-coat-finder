@@ -14,6 +14,7 @@ export interface AiCallTags {
  * requests (same page text, same photos) are answered from the gateway cache.
  */
 export async function runAi(env: Pick<Env, 'AI'>, model: string, input: Record<string, unknown>, tags: AiCallTags): Promise<any> {
+  if ('LOCAL_MODE' in env && env.LOCAL_MODE) throw new Error('Cloud AI disabled in local mode');
   return (env.AI as any).run(model, input, {
     gateway: {
       id: AI_GATEWAY_ID,

@@ -130,11 +130,11 @@ export async function visualCheck(env: Pick<Env, 'AI'>, imageUrls: string[], tit
  */
 export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | 'IMAGES' | 'METRICS'>, productId: string): Promise<boolean> {
   const row = await env.DB.prepare(`
-    SELECT id, title, image_urls, thumbnail_url, color_primary, stored_photos FROM products
+    SELECT id, title, image_urls, thumbnail_url, color_primary, stored_photos, gallery_version FROM products
     WHERE id = ? AND is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
       AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
       AND length_cm IS NULL AND is_black = 0
-  `).bind(productId).first<{ id: string; title: string; image_urls: string | null; thumbnail_url: string | null; color_primary: string | null; stored_photos: string | null }>();
+  `).bind(productId).first<{ id: string; title: string; image_urls: string | null; thumbnail_url: string | null; color_primary: string | null; stored_photos: string | null; gallery_version: number }>();
   if (!row) return false;
 
   let photos: string[] = [];
@@ -147,7 +147,7 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | '
 
   const now = new Date().toISOString();
   let stored = parseStoredPhotos(row.stored_photos);
-  if (stored.length === 0 && photos.length > 0) stored = await storePhotos(env, row.id, photos);
+  if (stored.length === 0 && photos.length > 0) stored = await storePhotos(env, row.id, photos, row.gallery_version);
   const preloaded = stored.length > 0 ? await storedPhotoDataUris(env, stored).catch(() => []) : [];
   const facts = photos.length > 0 || preloaded.length > 0 ? await visualCheck(env, photos, row.title, row.id, preloaded) : null;
   const updates: Record<string, unknown> = { visual_checked_at: now, visual_facts: facts ? JSON.stringify(facts) : null };
@@ -164,10 +164,10 @@ export async function applyVisualCheck(env: Pick<Env, 'AI' | 'DB' | 'PHOTOS' | '
     updates.color_score = colour.isBlack ? 0 : 1;
   }
   const keys = Object.keys(updates);
-  await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')} WHERE id = ?`)
-    .bind(...Object.values(updates), productId)
-    .run();
-  return updates.cut === 'short';
+  const result = await env.DB.prepare(`UPDATE products SET ${keys.map(key => `${key} = ?`).join(', ')}
+    WHERE id = ? AND gallery_version = ? AND length_cm IS NULL`)
+    .bind(...Object.values(updates), productId, row.gallery_version).run();
+  return Boolean(result.meta.changes) && updates.cut === 'short';
 }
 
 /**

@@ -43,6 +43,7 @@ export interface Env {
   ASSETS: Fetcher;
 
   // Environment
+  LOCAL_MODE?: boolean;
   ENVIRONMENT: string;
   LOG_LEVEL: string;
   MAX_CONCURRENT_SCRAPERS: string;
@@ -79,6 +80,8 @@ export interface UserPreferencesRow {
   max_price_cents: number | null;
   preferred_brands: string;
   preferred_conditions: string;
+  suit_alert: Preferences['suitAlert'];
+  suit_double: number;
   notifications_enabled: number;
 }
 
@@ -92,6 +95,8 @@ export interface Preferences {
   maxPriceCents: number | null;
   preferredBrands: string[];
   preferredConditions: string[];
+  suitAlert?: 'off' | 'long' | 'measured' | 'any';
+  suitDouble?: boolean;
   notificationsEnabled: boolean;
 }
 
@@ -222,6 +227,7 @@ export interface ProductData {
 
 // Search filters
 export interface SearchFilters {
+  maker?: string;
   q?: string;
   materials?: string[];
   excludedColors?: string[];
@@ -248,6 +254,7 @@ export interface SearchFilters {
   styles?: string[];
   /** Internal: product id -> similarity for the text query (from Vectorize). */
   semanticIds?: Map<string, number>;
+  localFts?: boolean;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   page?: number;

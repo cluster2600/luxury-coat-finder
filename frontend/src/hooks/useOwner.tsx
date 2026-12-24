@@ -4,11 +4,12 @@ import type { SavedProduct } from '../types';
 
 /**
  * Single-owner state: whether the stored token is accepted by /api/me, and the
- * owner's saved coats (used for the header count and the heart buttons).
+ * owner's saved items (used for the header count and the heart buttons).
  */
 interface OwnerState {
   /** null while checking */
   authenticated: boolean | null;
+  local: boolean;
   hasToken: boolean;
   saved: SavedProduct[];
   savedIds: Set<string>;
@@ -23,6 +24,7 @@ interface OwnerState {
 const OwnerContext = createContext<OwnerState | null>(null);
 
 export function OwnerProvider({ children }: { children: ReactNode }) {
+  const [local, setLocal] = useState(false);
   const [hasToken, setHasToken] = useState(() => Boolean(getToken()));
   // Signed in either through Cloudflare Access (cookie, sent automatically) or
   // with a stored owner token, so always ask the server.
@@ -51,6 +53,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
     setAuthenticated(null);
     const res = await api.getMe();
     const ok = res.status === 200 && Boolean(res.data?.authenticated);
+    setLocal(Boolean(res.data?.local));
     setAuthenticated(ok);
     if (ok) await refreshSaved();
     else setSaved([]);
@@ -87,6 +90,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<OwnerState>(() => ({
     authenticated,
+    local,
     hasToken,
     saved,
     savedIds: new Set(saved.map(p => p.id)),
@@ -96,7 +100,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
     save,
     unsave,
     recheck,
-  }), [authenticated, hasToken, saved, savedLoading, savedError, refreshSaved, save, unsave, recheck]);
+  }), [authenticated, local, hasToken, saved, savedLoading, savedError, refreshSaved, save, unsave, recheck]);
 
   return <OwnerContext.Provider value={value}>{children}</OwnerContext.Provider>;
 }

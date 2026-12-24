@@ -10,13 +10,13 @@ import type { Env } from '../types';
 export const MAX_STORED_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 5_000_000;
 
-export const photoKey = (productId: string, index: number) => `photos/${productId}/${index}`;
-export const photoPath = (productId: string, index: number, width: number) =>
+export const photoKey = (productId: string, index: number, version = 0) => `photos/${productId}/${version ? `v${version}/` : ''}${index}`;
+export const photoPath = (productId: string, index: number, width: number, version = 0) =>
   // v= busts browser caches that kept broken responses for a week; bump it
   // if broken photos ever get cached again (v3: /img returned 500s;
   // v5-v6: photos served unresized — the Images binding needs a paid
   // subscription and Blob inputs fail; v7-v8 resize via cf.image / /cdn-cgi/image/).
-  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=8`;
+  `/img/${encodeURIComponent(productId)}/${index}?w=${width}&v=8${version ? `&g=${version}` : ''}`;
 
 /**
  * The source-photo index encoded at the end of a stored key
@@ -43,6 +43,13 @@ export function sniffImageType(bytes: Uint8Array): string | null {
     && bytes[8] === 0x61 && bytes[9] === 0x76 && bytes[10] === 0x69 && bytes[11] === 0x66
   ) return 'image/avif';
   return null;
+}
+
+// Vinted cards and galleries use different sizes, hosts and signatures
+// for the same immutable photo. Only collapse known Vinted asset paths.
+export function photoIdentity(url: string): string {
+  const id = /^https:\/\/images\d*\.vinted\.net\/t\/([\w-]+)\//i.exec(url)?.[1];
+  return id ? 'vinted:' + id : url;
 }
 
 /** Ask the source CDN for a large rendition where its URL format allows it. */
@@ -108,13 +115,17 @@ export async function fetchPhotoBytes(
 }
 
 /** Copies up to MAX_STORED_PHOTOS of a listing's photos into R2. Returns the stored keys. */
-export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string, sourceUrls: string[]): Promise<string[]> {
+export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string, sourceUrls: string[], version: number): Promise<string[]> {
   const keys: string[] = [];
-  for (const [index, source] of sourceUrls.slice(0, MAX_STORED_PHOTOS).entries()) {
+  // Cache the cover and tail first: care and size tickets are usually last.
+  const order = [...new Set([0, ...sourceUrls.map((_, i) => i).reverse()])].slice(0, MAX_STORED_PHOTOS).sort((a,b) => a - b);
+  for (const index of order) {
+    const source = sourceUrls[index];
+    if (!source) continue;
     try {
       const fetched = await fetchPhotoBytes(source);
       if (!fetched) continue;
-      const key = photoKey(productId, index);
+      const key = photoKey(productId, index, version);
       await env.PHOTOS.put(key, fetched.bytes, { httpMetadata: { contentType: fetched.type }, customMetadata: { source } });
       keys.push(key);
     } catch (error) {
@@ -122,8 +133,8 @@ export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: st
     }
   }
   if (keys.length > 0) {
-    await env.DB.prepare('UPDATE products SET stored_photos = ?, photos_stored_at = ? WHERE id = ?')
-      .bind(JSON.stringify(keys), new Date().toISOString(), productId)
+    await env.DB.prepare('UPDATE products SET stored_photos = ?, photos_stored_at = ? WHERE id = ? AND gallery_version = ?')
+      .bind(JSON.stringify(keys), new Date().toISOString(), productId, version)
       .run();
   }
   return keys;
@@ -131,13 +142,13 @@ export async function storePhotos(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: st
 
 /** Backfill job: store photos for one listing from its known image URLs. */
 export async function storePhotosForProduct(env: Pick<Env, 'PHOTOS' | 'DB'>, productId: string): Promise<number> {
-  const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?')
+  const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos, gallery_version FROM products WHERE id = ?')
     .bind(productId)
-    .first<{ image_urls: string | null; thumbnail_url: string | null; stored_photos: string | null }>();
+    .first<{ image_urls: string | null; thumbnail_url: string | null; stored_photos: string | null; gallery_version: number }>();
   if (!row || parseStoredPhotos(row.stored_photos).length > 0) return 0;
   let sources = parseStoredPhotos(row.image_urls);
   if (sources.length === 0 && row.thumbnail_url) sources = [row.thumbnail_url];
-  return (await storePhotos(env, productId, sources)).length;
+  return (await storePhotos(env, productId, sources, row.gallery_version)).length;
 }
 
 function toDataUri(bytes: Uint8Array, type: string): string {
@@ -197,19 +208,22 @@ async function fetchAndStorePhoto(
   env: Pick<Env, 'PHOTOS' | 'DB'>,
   productId: string,
   index: number,
+  requestedVersion: number,
 ): Promise<{ bytes: ArrayBuffer; type: string; source: string } | null> {
   if (!env.DB) return null;
-  const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos FROM products WHERE id = ?')
+  const row = await env.DB.prepare('SELECT image_urls, thumbnail_url, stored_photos, gallery_version FROM products WHERE id = ?')
     .bind(productId)
-    .first<{ image_urls: string | null; thumbnail_url: string | null; stored_photos: string | null }>()
+    .first<{ image_urls: string | null; thumbnail_url: string | null; stored_photos: string | null; gallery_version: number }>()
     .catch(() => null);
   if (!row) return null;
+  const version = row.gallery_version ?? 0;
+  if (version !== requestedVersion) return null;
   const sources = parseStoredPhotos(row.image_urls);
   const source = sources[index] || (index === 0 ? row.thumbnail_url : null);
   if (!source) return null;
   const fetched = await fetchPhotoBytes(source);
   if (!fetched) return null;
-  const key = photoKey(productId, index);
+  const key = photoKey(productId, index, version);
   try {
     await env.PHOTOS.put(key, fetched.bytes, { httpMetadata: { contentType: fetched.type }, customMetadata: { source } });
   } catch {
@@ -220,8 +234,8 @@ async function fetchAndStorePhoto(
     const keys = parseStoredPhotos(row.stored_photos);
     if (!keys.includes(key)) keys.push(key);
     const sorted = keys.sort((a, b) => (storedPhotoIndex(a) ?? 0) - (storedPhotoIndex(b) ?? 0));
-    await env.DB.prepare('UPDATE products SET stored_photos = ?, photos_stored_at = ? WHERE id = ?')
-      .bind(JSON.stringify(sorted), new Date().toISOString(), productId)
+    await env.DB.prepare('UPDATE products SET stored_photos = ?, photos_stored_at = ? WHERE id = ? AND gallery_version = ?')
+      .bind(JSON.stringify(sorted), new Date().toISOString(), productId, version)
       .run();
   } catch {
     // The photo is stored and served; the DB list catches up next backfill.
@@ -245,6 +259,7 @@ export async function servePhoto(
     return new Response('Not found', { status: 404 });
   }
   const index = Number(match[2]);
+  const version = Number(url.searchParams.get('g')) || 0;
   const width = Math.min(Math.max(Number(url.searchParams.get('w')) || 480, 64), 1600);
 
   // The cache is an optimisation only: any cache failure falls through to R2.
@@ -252,7 +267,7 @@ export async function servePhoto(
   let cacheKey: Request | undefined;
   try {
     cache = (caches as any)?.default as Cache | undefined;
-    cacheKey = new Request(`${url.origin}${photoPath(productId, index, width)}`);
+    cacheKey = new Request(`${url.origin}${photoPath(productId, index, width, version)}`);
     const cached = cache ? await cache.match(cacheKey) : null;
     // A cached response has immutable headers; copy it so middleware (secureHeaders)
     // can add its own. Returning it as-is made every repeat view of a photo a 500.
@@ -265,7 +280,7 @@ export async function servePhoto(
   let bytes: ArrayBuffer | null = null;
   let type = 'image/jpeg';
   let source: string | undefined;
-  const object = await env.PHOTOS.get(photoKey(productId, index)).catch(() => null);
+  const object = await env.PHOTOS.get(photoKey(productId, index, version)).catch(() => null);
   if (object) {
     type = object.httpMetadata?.contentType ?? 'image/jpeg';
     source = object.customMetadata?.source || undefined;
@@ -276,7 +291,7 @@ export async function servePhoto(
     }
   }
   if (!bytes || bytes.byteLength === 0) {
-    const healed = await fetchAndStorePhoto(env, productId, index).catch(() => null);
+    const healed = await fetchAndStorePhoto(env, productId, index, version).catch(() => null);
     if (!healed) return new Response('Not found', { status: 404 });
     bytes = healed.bytes;
     type = healed.type;

@@ -260,7 +260,8 @@ describe('US suit sizes', () => {
     ['Loro Piana Overcoat Size 44L', '54'],
     ["Men's Barneys NYC overcoat 42R", '52'],
     ['Sz 40 L', '50'],
-    ['Overcoat 42 long', null],
+    ['Overcoat 42 long', '52'],
+    ['US 42 Long', '52'], ['42REG', '52'], ['IT 48R', '48'], ['IT 52L', '52'], ['US 44L', '54'],
   ])('%s → %s', (text, expected) => {
     expect(parseExplicitEuSize(text)).toBe(expected);
   });
@@ -275,6 +276,10 @@ describe('classifySuit', () => {
     ['Armani smoking taille 52', true],
     ['Cashmere coat Armani', null],
     ['Armani suit trousers 52', false],
+    ['Armani suit jacket only 42L', false],
+    ['Armani suit with matching trousers 42L', true],
+    ['Emporio Armani Trainings Anzug', false],
+    ['Vintage Double Breasted Suit Buttons Navy Size M', false],
     ['Armani Herrenhemd', null],
   ])('%s → %s', (title, expected) => {
     expect(classifySuit(title)).toBe(expected);
@@ -296,6 +301,8 @@ describe('parseLengthSuffix', () => {
     ['Size L', null],
     ['Overcoat size XL', null],
     ['Cashmere coat 52', null],
+    ['Armani suit 52 / L', null],
+    ['Abito IT 52/L', null],
   ])('%s → %s', (text, expected) => {
     expect(parseLengthSuffix(text)).toBe(expected);
   });
@@ -322,6 +329,8 @@ describe('parseExplicitLength', () => {
     ['120 cm long', 120],
     ['Chest 60 cm', null],
     ['Length 5 cm', null],
+    ['Sleeve length 65 cm, trousers length 100 cm, jacket length 81 cm', 81],
+    ['Sleeve length 65 cm', null],
   ])('%s → %s', (text, expected) => {
     expect(parseExplicitLength(text)).toBe(expected);
   });

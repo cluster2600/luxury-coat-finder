@@ -22,6 +22,7 @@ const HEART_PATH =
 const MISLABELED_FIELD_LABELS: Record<string, string> = {
   materials: 'composition',
   size_eu: 'size',
+  size_length: 'tailoring length',
   brand: 'brand',
   gender: 'gender',
   vicuna_hidden: 'hidden vicuña',
@@ -59,9 +60,13 @@ export const HiddenGemBadge = ({ product, size = 'sm' }: { product: Product; siz
 export const ConfirmationBadges = ({ product, size = 'sm' }: { product: Product; size?: 'sm' | 'md' }) => {
   const sizeUnknown = product.sizeConfirmed === false;
   const lengthUnknown = product.lengthConfirmed === false;
-  if (!sizeUnknown && !lengthUnknown) return null;
   return (
     <>
+      {product.garment === 'suit' && <Badge size={size}>{product.suitSet === 'complete' ? 'Set stated' : 'Set unconfirmed'}</Badge>}
+      {!product.listingChecked && <Badge size={size} variant="warning">Stock unverified</Badge>}
+      {product.armaniDate?.candidate && <Badge variant="gold" size={size}>1980–85 lead</Badge>}
+      {product.armaniDate?.reissue && <Badge variant="warning" size={size}>Possible reissue</Badge>}
+      {(product.belowMarketPct ?? 0) > 0 && <Badge size={size}>{product.belowMarketPct}% below median ask</Badge>}
       {sizeUnknown && (
         <Badge variant="warning" size={size} title="The listing does not state a size we could verify">
           size unconfirmed
@@ -221,6 +226,11 @@ export const ProductCard = ({
                   Purple Label
                 </Badge>
               )}
+              {product.workingCuffs && (
+                <Badge variant="gold" size="sm" dot title="Working (surgeon's) cuffs: the sleeve buttons really unbutton">
+                  Working cuffs
+                </Badge>
+              )}
               {(product.labelOrigin === 'Italy' || product.labelOrigin === 'USA' || product.labelOrigin === 'UK') && (
                 <Badge variant="luxury" size="sm" title={`Printed on the care label in the photos: Made in ${product.labelOrigin}`}>
                   Made in {product.labelOrigin}
@@ -317,7 +327,7 @@ export const ProductGrid = ({
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-luxury-100 mb-4">
           <Image className="w-8 h-8 text-luxury-400" />
         </div>
-        <h3 className="font-serif text-xl text-luxury-700 mb-2">No coats found</h3>
+        <h3 className="font-serif text-xl text-luxury-700 mb-2">No listings found</h3>
         <p className="text-luxury-500">Try adjusting your filters or search terms</p>
       </div>
     );
@@ -330,7 +340,7 @@ export const ProductGrid = ({
         variant === 'compact' ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
       )}
       role="list"
-      aria-label="Coat listings"
+      aria-label="Garment listings"
     >
       {products.map(product => (
         <ProductCard

@@ -1,6 +1,8 @@
+import { dateArmani } from '../utils/armani';
 import type { Env } from '../types';
+import { MAX_ATTEMPTS } from './attempts';
 import { runAi } from '../utils/ai';
-import { extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, MATERIAL_PRESENT_UNKNOWN, normaliseBrand, parseExplicitEuSize, parseSizeField } from '../utils/parse';
+import { extractMaterials, isWomenOnlyBrand, MATERIAL_KEYS, MATERIAL_PRESENT_UNKNOWN, normaliseBrand, parseLengthSuffix, parseExplicitEuSize, parseSizeField, productionTicketSize } from '../utils/parse';
 import { brandFamily, isGenericBrand, scoreHiddenGem } from '../utils/gem';
 import { fetchPhotoBytes, parseStoredPhotos, photoKey, storedPhotoDataUri, storedPhotoIndex } from './photos';
 import { VISION_MODEL } from './visual-check';
@@ -36,12 +38,17 @@ export interface LabelFacts {
   text: string;
   /** 1-based photo numbers (in listing order) that showed a label. */
   photos: number[];
+  readings?: { photo: number; text: string; reviewed?: boolean }[];
+  conflict?: boolean;
+  size_photos?: number[];
+  composition_photos?: number[];
 }
 
 export interface LabelCorrection {
-  field: 'materials' | 'size_eu' | 'brand' | 'gender' | 'vicuna_hidden' | 'milano_vice' | 'rl_line' | 'rl_origin' | 'rl_fit';
+  field: 'materials' | 'size_length' | 'size_eu' | 'brand' | 'gender' | 'vicuna_hidden' | 'milano_vice' | 'rl_line' | 'rl_origin' | 'rl_fit';
   from: unknown;
   to: unknown;
+  photos?: number[];
 }
 
 const PROMPT = `These are photos of ONE second-hand garment. Some may show sewn-in labels: brand label, size label, composition/care label.
@@ -88,6 +95,10 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() && value.trim().toLowerCase() !== 'null' ? value.trim().slice(0, 200) : null;
 }
 
+export function outerFabric(text: string): string {
+  return text.split(/\b(?:lining|fodera|doublure|forro|futter|padding|trim)\b/i)[0];
+}
+
 export function parseLabelAnswer(raw: unknown, photoNumbers: number[]): LabelFacts | null {
   let value: any = raw;
   if (typeof value === 'string') {
@@ -99,19 +110,48 @@ export function parseLabelAnswer(raw: unknown, photoNumbers: number[]): LabelFac
       return null;
     }
   }
-  if (!value || typeof value !== 'object') return null;
+  if (!value || typeof value !== 'object' || !Array.isArray(value.labels)) return null;
   const labels = (Array.isArray(value.labels) ? value.labels : [])
-    .filter((label: any) => photoNumbers.includes(Number(label?.photo)));
+    .filter((label: any) => photoNumbers.includes(Number(label?.photo)) && text(label?.text));
+  // The model sometimes supplies a brand or fibre in its summary when only
+  // a size is legible. Require a matching transcription from a supplied photo.
+  const words = (s: string) => ' ' + s.toLowerCase().replace(/[^\p{L}\d%]+/gu, ' ').trim() + ' ';
+  const printed = (raw: unknown, shell = false) => {
+    const claim = text(raw);
+    return claim && labels.some((l: any) => words(shell ? outerFabric(l.text) : l.text).includes(words(claim))) ? claim : null;
+  };
+  const composition = labels.find((l: any) => l.kind === 'composition');
   const photos = labels.map((label: any) => Number(label.photo));
+  const sizes = new Set<string>(), suffixes = new Set<string>();
+  const brands = new Set<string>(), fabrics = new Set<string>();
+  let printedSize: string | null = null;
+  for (const label of labels) {
+    const reading = text(label.text);
+    if (!reading) continue;
+    const brand = label.kind === 'brand' ? brandFamily(reading) : null;
+    const fabric = label.kind === 'composition' ? compositionFromLabel(outerFabric(reading)) : null;
+    if (brand) brands.add(brand);
+    if (fabric) fabrics.add(JSON.stringify(fabric));
+    const ticket = productionTicketSize(reading);
+    if (!ticket && label.kind !== 'size') continue;
+    const raw = ticket ?? reading;
+    const size = sizeFromLabel(raw);
+    const suffix = parseLengthSuffix(raw ?? '');
+    if (size?.exact) sizes.add(size.sizeEu);
+    if (suffix) suffixes.add(suffix);
+    if (size?.exact && (suffix || !printedSize)) printedSize = raw;
+  }
   return {
-    composition_text: text(value.composition_text),
-    size_text: text(value.size_text),
-    brand_text: text(value.brand_text),
-    line_text: text(value.line_text),
-    origin_text: text(value.origin_text),
-    model_text: text(value.model_text),
+    ...(sizes.size > 1 || suffixes.size > 1 || brands.size > 1 || fabrics.size > 1 ? { conflict: true } : {}),
+    composition_text: printed(value.composition_text, true) ?? text(outerFabric(composition?.text ?? '')),
+    size_text: printedSize ?? printed(value.size_text),
+    brand_text: printed(value.brand_text),
+    line_text: printed(value.line_text),
+    origin_text: printed(value.origin_text),
+    model_text: printed(value.model_text),
     text: labels.map((label: any) => text(label?.text)).filter(Boolean).join(' | '),
     photos: [...new Set<number>(photos)],
+    readings: labels.map((l: any) => ({ photo: Number(l.photo), text: text(l.text) ?? '' })),
   };
 }
 
@@ -139,7 +179,7 @@ export function sizeFromLabel(sizeText: string | null): { sizeEu: string; exact:
   if (!sizeText) return null;
   const sizeEu = parseExplicitEuSize(sizeText) ?? parseSizeField(sizeText);
   if (!sizeEu) return null;
-  const exact = /\b(?:IT|EU|FR|D|DE|I)?\s*\d{2}\b|\b\d{2}\s*[RLS]\b/i.test(sizeText);
+  const exact = Boolean(parseLengthSuffix(sizeText)) || /\b(?:IT|EU|FR|D|DE|I)?\s*\d{2}\b|\b\d{2}\s*[RLS]\b/i.test(sizeText);
   return { sizeEu, exact };
 }
 
@@ -222,7 +262,7 @@ export function countryFromLabel(...texts: (string | null | undefined)[]): Label
     // Stop at a qualifier ("… of USA fabric", "… of imported components")
     // and at trailing label codes ("China RN 41381"): at most three words,
     // cut before the first code-like token after the first word.
-    let rawCountry = match[1].split(/\s+(?:of|with|from)\s+/i)[0].replace(/[\s.,;]+$/, '').trim();
+    let rawCountry = match[1].split(/\.\s+|\s+(?:of|with|from|size|taglia|statura|taille|model(?:lo)?|articolo|lining|dry|wash|composition|composizione)\b/i)[0].replace(/[\s.,;]+$/, '').trim();
     const words = rawCountry.split(/\s+/);
     const kept: string[] = [];
     for (const word of words) {
@@ -255,7 +295,8 @@ export function rlFitFromLabel(...texts: (string | null | undefined)[]): string 
   return null;
 }
 
-interface LabelRow {
+export interface LabelRow {
+  gallery_version?: number;
   id: string;
   title: string;
   brand: string | null;
@@ -272,12 +313,21 @@ interface LabelRow {
 }
 
 /** Reads the labels of one listing and applies the corrections. */
-export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS' | 'PHOTOS'>, productId: string): Promise<LabelCorrection[]> {
+export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'METRICS' | 'PHOTOS'>, productId: string, retryMissing = false): Promise<LabelCorrection[]> {
   const row = await env.DB.prepare(`
-    SELECT id, title, brand, gender, size_eu, rl_line, label_origin, label_origin_of_usa_fabric, rl_fit, image_urls, thumbnail_url, stored_photos, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
+    SELECT id, title, brand, gender, size_eu, gallery_version, label_checked_at, label_failures, rl_line, label_origin, label_origin_of_usa_fabric, rl_fit, image_urls, thumbnail_url, stored_photos, ${MATERIAL_KEYS.map(k => `material_${k}_pct`).join(', ')}
     FROM products WHERE id = ?
   `).bind(productId).first<LabelRow>();
   if (!row) return [];
+  if (retryMissing) {
+    // Reserve before fetching any images. Reset only after a complete read;
+    // simultaneous deliveries cannot both claim the same remaining attempt.
+    const claim = await env.DB.prepare(`UPDATE products SET label_failures = label_failures + 1
+      WHERE id = ? AND gallery_version = ? AND label_checked_at IS NULL
+        AND label_failures = ? AND label_failures < ?`)
+      .bind(productId, row.gallery_version, row.label_failures, MAX_ATTEMPTS).run();
+    if (!claim.meta.changes) return [];
+  }
 
   let urls: string[] = [];
   try {
@@ -298,7 +348,7 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   }
   const indexes = [...new Set([...urls.map((_, i) => i), ...storedByIndex.keys()])].sort((a, b) => a - b);
   const numbered = indexes
-    .map(index => ({ n: index + 1, url: urls[index] as string | undefined, key: storedByIndex.get(index) ?? photoKey(productId, index) }))
+    .map(index => ({ n: index + 1, url: urls[index] as string | undefined, key: storedByIndex.get(index) ?? photoKey(productId, index, row.gallery_version) }))
     .reverse();
   const uriForPhoto = async (p: { url?: string; key: string }): Promise<string | null> =>
     (await storedPhotoDataUri(env, p.key, 1024)) ?? (p.url ? await labelPhoto(env, p.url) : null);
@@ -308,6 +358,8 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
   // refused), the listing must NOT be marked checked: it stays queued and is
   // retried once its photos are stored.
   let attempted = false;
+  let incomplete = false;
+  facts.readings = [];
   // Armani candidates keep reading batches: the boutique label is often not in
   // the first photos read, and stopping at composition+size would miss it.
   // Ralph Lauren candidates likewise keep going until line + origin are read:
@@ -320,10 +372,11 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
       rlLineFromLabel(facts.line_text, facts.brand_text, facts.text)
       && countryFromLabel(facts.origin_text, facts.text),
     );
-    if (facts.composition_text && facts.size_text && (milanoFound || !armaniCandidate) && (rlFound || !ralphCandidate)) break;
+    if (facts.brand_text && facts.composition_text && facts.size_text && (milanoFound || !armaniCandidate) && (rlFound || !ralphCandidate)) break;
     const batch = numbered.slice(b * BATCH, (b + 1) * BATCH);
     const images = (await Promise.all(batch.map(async p => ({ n: p.n, uri: await uriForPhoto(p) }))))
       .filter((p): p is { n: number; uri: string } => Boolean(p.uri));
+    if (images.length !== batch.length) incomplete = true;
     if (images.length === 0) continue;
     attempted = true;
     try {
@@ -339,9 +392,27 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
         temperature: 0,
       }, { kind: 'label', productId });
       const answer = parseLabelAnswer(result?.response, images.map(p => p.n));
-      if (!answer) continue;
+      if (!answer) {
+        incomplete = true;
+        continue;
+      }
+      if (!answer.photos.length) continue;
+      facts.readings.push(...(answer.readings ?? []));
+      const priorSize = sizeFromLabel(facts.size_text);
+      const nextSize = sizeFromLabel(answer.size_text);
+      const priorLength = parseLengthSuffix(facts.size_text ?? '');
+      const nextLength = parseLengthSuffix(answer.size_text ?? '');
+      if (answer.conflict || (priorSize?.exact && nextSize?.exact && (priorSize.sizeEu !== nextSize.sizeEu ||
+          (priorLength && nextLength && priorLength !== nextLength))) ||
+          (facts.brand_text && answer.brand_text && brandFamily(facts.brand_text) !== brandFamily(answer.brand_text)) ||
+          (compositionFromLabel(facts.composition_text) && compositionFromLabel(answer.composition_text) &&
+            JSON.stringify(compositionFromLabel(facts.composition_text)) !== JSON.stringify(compositionFromLabel(answer.composition_text)))) {
+        facts.conflict = true;
+      }
       facts.composition_text ??= answer.composition_text;
-      facts.size_text ??= answer.size_text;
+      if (!facts.size_text || (nextSize?.exact && (!priorSize?.exact || (!priorLength && nextLength)))) {
+        facts.size_text = answer.size_text;
+      }
       facts.brand_text ??= answer.brand_text;
       facts.line_text ??= answer.line_text;
       facts.origin_text ??= answer.origin_text;
@@ -349,18 +420,104 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
       if (answer.text) facts.text = facts.text ? `${facts.text} | ${answer.text}` : answer.text;
       facts.photos.push(...answer.photos);
     } catch (error) {
+      incomplete = true;
       console.warn('Label check failed:', error);
     }
   }
 
+  // An empty answer only means unreadable if every attempted batch worked.
+  // Never apply a correction that a missing batch could contradict.
+  if ((attempted && incomplete) || (!attempted && retryMissing)) {
+    await markLabelFailure(env, productId, row.gallery_version ?? 0, retryMissing);
+    throw new Error(attempted ? 'Label inference failed' : 'No photo available');
+  }
   if (!attempted) {
     console.warn(`Label check for ${productId}: no photo could be loaded, leaving it unchecked for a later retry`);
     return [];
   }
 
-  const corrections: LabelCorrection[] = [];
-  const updates: Record<string, unknown> = { label_checked_at: new Date().toISOString(), label_facts: JSON.stringify(facts) };
+  return saveLabelFacts(env, productId, facts, row.gallery_version);
+}
 
+export async function saveLabelFacts(env: Pick<Env, 'DB'>, productId: string, facts: LabelFacts, version?: number) {
+  const row = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(productId).first<LabelRow>();
+  if (!row || (version !== undefined && version !== row.gallery_version)) return [];
+  const readable = facts.photos.length && (facts.text || facts.size_text || facts.brand_text || facts.composition_text || facts.line_text);
+  // A worse read is not evidence against a readable ticket from the same gallery.
+  if (!readable && row.label_status === 'read') return [];
+  const existing: LabelFacts | null = row.label_facts ? JSON.parse(String(row.label_facts)) : null;
+  if (existing && existing.readings?.some(r => r.reviewed && !facts.readings?.some(next => next.reviewed && next.photo === r.photo))) return [];
+  const { updates, corrections } = readable ? reconcileLabel(row, facts) : {
+    updates: {
+      label_checked_at: new Date().toISOString(), label_status: 'unreadable', label_failures: 0,
+      review_reason: 'No legible label',
+    }, corrections: [],
+  };
+  // New label evidence can move a listing to a different diffusion line,
+  // even if the normalised brand is unchanged.
+  if (readable && row.label_facts !== updates.label_facts) {
+    Object.assign(updates, { comparable_cents: null, comparable_count: null, embedded_at: null });
+  }
+  const keys = Object.keys(updates);
+  const result = await env.DB.prepare(`UPDATE products SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ? AND gallery_version = ?`)
+    .bind(...Object.values(updates), productId, row.gallery_version ?? 0).run();
+  return result.meta.changes ? corrections : [];
+}
+
+export async function markLabelFailure(env: Pick<Env, 'DB'>, id: string, version: number, reserved = false) {
+  await env.DB.prepare(`UPDATE products SET label_status = 'failed', label_failures = MIN(?, label_failures + ?),
+      review_reason = 'Photo processing failed'
+    WHERE id = ? AND gallery_version = ? AND label_checked_at IS NULL`)
+    .bind(MAX_ATTEMPTS, reserved ? 0 : 1, id, version).run();
+}
+
+// Legacy rows may already contain corrected values. Recover the original claim
+// only from recorded corrections, never infer a missing brand from a score.
+export function sellerFacts(row: Record<string, unknown>): Record<string, unknown> {
+  if (row.seller_facts) return JSON.parse(String(row.seller_facts));
+  const original: Record<string, unknown> = {};
+  for (const key of ['brand', 'size_eu', 'size_length', 'gender', ...MATERIAL_KEYS.map(k => `material_${k}_pct`)]) {
+    original[key] = row[key] ?? null;
+  }
+  for (const { field, from } of JSON.parse(String(row.label_corrections || '[]')) as LabelCorrection[]) {
+    if (field === 'materials') {
+      for (const k of MATERIAL_KEYS) original[`material_${k}_pct`] = (from as Record<string, number>)?.[k] ?? 0;
+    } else if (Object.hasOwn(original, field)) original[field] = from ?? null;
+  }
+  return original;
+}
+
+// A marketplace field can be truncated even when the title is explicit.
+// Keep the actual field in seller_facts; a title is not a photographed label.
+export function listingBrand(brand: string | null, title: string) {
+  return /^giorgio$/i.test(brand ?? '') && /^\s*giorgio\s+armani\b(?![\s-]*(?:style|inspired|look|type)\b)/i.test(title)
+    ? 'Giorgio Armani' : brand;
+}
+
+export function reconcileLabel(current: LabelRow, facts: LabelFacts) {
+  const original = sellerFacts(current);
+  const row = { ...current, ...original, title: current.title, description: current.description,
+    rl_line: null, label_origin: null, label_origin_of_usa_fabric: 0, rl_fit: null } as LabelRow;
+  row.brand = listingBrand(row.brand, row.title);
+  const corrections: LabelCorrection[] = [];
+  const updates: Record<string, unknown> = {
+    seller_facts: JSON.stringify(original), label_checked_at: new Date().toISOString(),
+    label_facts: JSON.stringify(facts), label_status: 'read', label_failures: 0, review_reason: facts.conflict ? 'Conflicting label readings' : null,
+    armani_date: JSON.stringify(dateArmani([row.title, row.brand, row.description].join(' '), { ...facts }, String(row.url ?? ''))),
+  };
+
+  // Rebuild derived fields from the seller baseline. A replacement ticket can
+  // clear an earlier correction or restore a value that now agrees with the ad.
+  for (const key of ['brand', 'gender', 'size_eu', 'size_length', ...MATERIAL_KEYS.map(k => `material_${k}_pct`)]) {
+    if (row[key] !== current[key]) updates[key] = row[key];
+  }
+  Object.assign(updates, { vicuna_hidden: 0, milano_vice: 0, rl_line: null, rl_fit: null,
+    label_origin: null, label_origin_of_usa_fabric: 0 });
+  if (facts.conflict) {
+    // Keep the transcriptions for review. Do not apply even a plausible
+    // correction to a listing whose photos may show two different garments.
+    return { updates: { ...updates, label_corrections: '[]', hidden_gem_score: 0, hidden_gem_reasons: '[]' }, corrections };
+  }
   // A full composition replaces everything; a bare "Vicuña" label only adds vicuña.
   const full = compositionFromLabel(facts.composition_text);
   const vicunaOnly = full ? null : vicunaFromLabel(facts.composition_text);
@@ -411,6 +568,12 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     corrections.push({ field: 'size_eu', from: row.size_eu, to: size.sizeEu });
   }
 
+  const suffix = parseLengthSuffix(facts.size_text ?? '');
+  if (size?.exact && (suffix || size.sizeEu !== row.size_eu) && suffix !== row.size_length) {
+    updates.size_length = suffix;
+    corrections.push({ field: 'size_length', from: row.size_length ?? null, to: suffix });
+  }
+
   const labelBrand = normaliseBrand(facts.brand_text);
   if (labelBrand) {
     if (!row.brand || isGenericBrand(row.brand)) {
@@ -432,23 +595,43 @@ export async function applyLabelCheck(env: Pick<Env, 'AI' | 'DB' | 'IMAGES' | 'M
     corrections.push({ field: 'gender', from: row.gender, to: 'women' });
   }
 
-  if (corrections.length) updates.label_corrections = JSON.stringify(corrections);
+  // Link a correction to the transcription that actually contains the evidence.
+  for (const correction of corrections) {
+    const field = correction.field;
+    const needle = field === 'brand' || field === 'gender' ? facts.brand_text
+      : field.startsWith('size_') ? facts.size_text
+      : field === 'rl_origin' ? facts.origin_text : field === 'rl_fit' ? facts.model_text
+      : field === 'rl_line' ? facts.line_text : field === 'milano_vice' ? 'milano vice' : facts.composition_text;
+    const parsed = field.startsWith('size_') ? facts.size_photos
+      : field === 'materials' || field === 'vicuna_hidden' ? facts.composition_photos : undefined;
+    const matches = parsed ?? facts.readings?.filter(r => {
+      if (field.startsWith('size_') && needle && productionTicketSize(r.text) === needle) return true;
+      if (field === 'rl_origin') return countryFromLabel(r.text)?.country === correction.to;
+      if (field === 'rl_line') return rlLineFromLabel(r.text) === correction.to;
+      if (field === 'rl_fit') return rlFitFromLabel(r.text) === correction.to;
+      if (field === 'milano_vice') return hasMilanoViceLabel(r.text);
+      return needle && r.text.toLowerCase().includes(needle.toLowerCase());
+    }).map(r => r.photo);
+    if (matches?.length) correction.photos = [...new Set(matches)];
+    else if (facts.photos.length === 1) correction.photos = facts.photos;
+  }
+  updates.label_corrections = JSON.stringify(corrections);
 
   // Hidden-gem score: premium label truth + fine fibres vs what the ad claimed.
-  const gemMaterials: Record<string, number> = materials
-    ?? Object.fromEntries(MATERIAL_KEYS.map(key => [key, Number(row[`material_${key}_pct`] ?? 0)]));
+  const gemMaterials = materials ?? {};
+  const hiddenFibre = Object.entries(gemMaterials).some(([k, amount]) =>
+    ['cashmere', 'vicuna', 'alpaca', 'guanaco', 'qiviut', 'yak', 'camel_hair', 'mohair'].includes(k)
+      && amount > 0 && !Number(row[`material_${k}_pct`]));
   const gem = scoreHiddenGem({
-    sellerBrand: row.brand,
-    trueBrand: typeof updates.brand === 'string' ? updates.brand : labelBrand ?? row.brand,
+    sellerBrand: row.brand && !isGenericBrand(row.brand) ? row.brand
+      : labelBrand && [row.title, row.description].join(' ').toLowerCase().includes(brandFamily(labelBrand) ?? labelBrand.toLowerCase()) ? labelBrand : row.brand,
+    trueBrand: labelBrand,
+    hiddenFibre,
     materials: gemMaterials,
     sizeEu: (updates.size_eu as string | undefined) ?? row.size_eu,
   });
   updates.hidden_gem_score = gem.score;
   updates.hidden_gem_reasons = JSON.stringify(gem.reasons);
 
-  const keys = Object.keys(updates);
-  await env.DB.prepare(`UPDATE products SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`)
-    .bind(...Object.values(updates), productId)
-    .run();
-  return corrections;
+  return { updates, corrections };
 }

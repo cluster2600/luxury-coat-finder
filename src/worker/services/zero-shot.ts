@@ -168,6 +168,7 @@ interface ContainerClassification {
 }
 
 async function classifyWithFashionModel(env: Pick<Env, 'FASHION_MODEL'>, images: string[], classes: Record<string, string[]>): Promise<ContainerClassification[]> {
+  if ('LOCAL_MODE' in env && env.LOCAL_MODE) throw new Error('Cloud containers disabled in local mode');
   const response = await env.FASHION_MODEL.fetch('http://fashion-model/classify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -211,9 +212,9 @@ export const PHOTO_SHORT_MIN_MARGIN = 0.25;
  */
 export async function applyPhotoLength(env: Pick<Env, 'DB' | 'FASHION_MODEL' | 'PHOTOS' | 'IMAGES'>, productId: string): Promise<'short' | 'mid' | 'long' | null> {
   const row = await env.DB.prepare(`
-    SELECT id, stored_photos, image_urls, thumbnail_url FROM products
+    SELECT id, stored_photos, image_urls, thumbnail_url, gallery_version FROM products
     WHERE id = ? AND is_active = 1 AND is_sold = 0 AND length_cm IS NULL AND (cut IS NULL OR cut <> 'short')
-  `).bind(productId).first<{ id: string; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null }>();
+  `).bind(productId).first<{ id: string; stored_photos: string | null; image_urls: string | null; thumbnail_url: string | null; gallery_version: number }>();
   if (!row) return null;
 
   const result = await fashionModelCheck(env, row);
@@ -221,11 +222,11 @@ export async function applyPhotoLength(env: Pick<Env, 'DB' | 'FASHION_MODEL' | '
   const best = result?.length?.best as 'short' | 'mid' | 'long' | undefined;
   const facts = result ? JSON.stringify({ length: result.length, garment: result.garment }) : null;
   if (best === 'short' && (result?.length?.margin ?? 0) >= PHOTO_SHORT_MIN_MARGIN) {
-    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ?, cut = 'short' WHERE id = ?`)
-      .bind(facts, now, productId).run();
+    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ?, cut = 'short' WHERE id = ? AND gallery_version = ? AND length_cm IS NULL`)
+      .bind(facts, now, productId, row.gallery_version).run();
   } else {
-    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ? WHERE id = ?`)
-      .bind(facts, now, productId).run();
+    await env.DB.prepare(`UPDATE products SET photo_length = ?, photo_length_checked_at = ? WHERE id = ? AND gallery_version = ? AND length_cm IS NULL`)
+      .bind(facts, now, productId, row.gallery_version).run();
   }
   return best ?? null;
 }

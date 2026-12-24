@@ -6,12 +6,13 @@ import { requireOwner } from '../utils/auth';
 import { formatProductResponse } from '../utils/format';
 import { DEFAULT_PREFERENCES, getPreferences, OWNER_ID, savePreferences } from '../services/preferences';
 import { enqueueEnrich } from '../services/scraper';
+import { recentAlerts } from '../services/alerts';
 
 /** Owner-only endpoints: preferences, saved coats, alerts. All need the bearer token. */
 export const meRoute = new Hono<{ Bindings: Env }>();
 meRoute.use('*', requireOwner);
 
-meRoute.get('/', c => c.json({ data: { authenticated: true }, error: null }));
+meRoute.get('/', c => c.json({ data: { authenticated: true, local: Boolean(c.env.LOCAL_MODE) }, error: null }));
 
 meRoute.get('/preferences', async (c) => {
   return c.json({ data: await getPreferences(c.env), error: null });
@@ -25,6 +26,8 @@ const preferencesSchema = z.object({
   maxPriceCents: z.number().int().positive().nullable(),
   preferredBrands: z.array(z.string().max(80)).max(50),
   preferredConditions: z.array(z.string().max(60)).max(20),
+  suitAlert: z.enum(['off', 'long', 'measured', 'any']),
+  suitDouble: z.boolean(),
   notificationsEnabled: z.boolean(),
 }).partial();
 
@@ -74,23 +77,11 @@ meRoute.delete('/saved/:productId', async (c) => {
 
 meRoute.get('/alerts', async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '50', 10) || 50, 1), 200);
-  const rows = await c.env.DB.prepare(`
-    SELECT a.id AS alert_id, a.kind, a.product_id AS alert_product_id, a.message, a.created_at AS alert_created_at, a.read_at, p.*
-    FROM alerts a LEFT JOIN products p ON p.id = a.product_id
-    WHERE a.user_id = ?
-    ORDER BY a.created_at DESC
-    LIMIT ?
-  `).bind(OWNER_ID, limit).all<Record<string, any>>();
-
+  const alerts = await recentAlerts(c.env, limit);
   return c.json({
-    data: rows.results.map(row => ({
-      id: row.alert_id,
-      kind: row.kind,
-      productId: row.alert_product_id,
-      message: row.message,
-      createdAt: row.alert_created_at,
-      readAt: row.read_at,
-      product: row.id ? formatProductResponse(row as ProductData) : null,
+    data: alerts.map(({ product, ...alert }) => ({
+      ...alert,
+      product: product ? formatProductResponse(product) : null,
     })),
     error: null,
   });

@@ -581,7 +581,64 @@ colour codes, RN→year formulas, "Made in UK = fake" rules, generic
 "Purple Label = Italy" assumptions (Romania/China exceptions are documented),
 and any vicuña alert from the word alone without a fibre-content tag.
 
-## 9. Key sources
+## 9. Working cuffs (surgeon's cuffs) on coats and jackets
+
+Working cuffs are sleeve buttons that pass through real cut buttonholes so
+the cuff vent actually opens. They are a tailoring signal, not proof of
+quality on their own — cheap RTW now offers them ([Gentleman's Gazette](https://www.gentlemansgazette.com/surgeons-cuffs-guide/)),
+and worthless as a claim when the holes are merely stitched shut.
+
+**Three states, never conflate them:**
+1. **Working** — buttonholes cut open through cloth (and lining), cuff
+   overlap separates when unbuttoned. Partial counts: e.g. a Purple Label
+   blazer documented "working cuff through the first three buttons; the
+   fourth buttonhole is a dummy" (Japonista) still unbuttons.
+2. **Faux/dummy** — buttons sewn onto a closed sleeve tube over embroidered
+   or printed hole outlines; nothing opens. The RTW norm, because the sleeve
+   stays alterable from the cuff.
+3. **Unfinished/basted** — no buttons or holes yet, sleeve left long for the
+   buyer's tailor. Also a premium RTW signal (documented on Purple Label and
+   some Polo tailoring) but **not** working cuffs — record separately, never
+   as working.
+
+**Photo rule (A/B):** true only when a sleeve end is close enough to see AND
+the vent is visibly open or a button is visibly unbuttoned through a cut
+hole. Buttons on a closed tube = faux. No cuff close-up = unknown (null) —
+most listings never show a cuff up close, so absence of evidence is the
+default, not a negative. Note the RTW lining caveat: on most RTW jackets
+the sleeve lining is continuous, so even cut holes may not let the cuff
+open beyond the lowest button — another reason to demand a visibly open
+vent rather than inferring from buttonhole stitching.
+
+**Seller phrases that count (text detector, multilingual):** EN *working/
+functional cuffs, surgeon's cuffs, working sleeve buttonholes, cuffs that
+actually open*; DE *Funktionsknopflöcher, offene Ärmelknopflöcher, echte/
+aufknöpfbare Ärmelschlitze*; FR *boutonnières fonctionnelles, boutons de
+manches fonctionnels*; IT *polsini funzionanti, asole funzionanti, bottoni
+apribili*. Hard negatives win: *faux/non-functional/non-working, buttons
+sewn on, decorative only; nur aufgestickt, nicht zu öffnen; non
+fonctionnels; non apribili, solo decorativi*. "Four-button cuff" alone
+says nothing.
+
+**Line evidence (graded):** Purple Label tailoring working/unfinished cuffs
+are documented across guides and pieces (B: [brand guide](http://best-guide.ru/wp-content/uploads/2016/01/Guide_to_classic_menswear_brands.pdf),
+[Chancery](https://thechancery.shop/blogs/journal/how-to-identify-ralph-lauren-purple-label),
+Japonista piece above); Black Label Anthony-era claims are seller-level (C).
+Beyond RL, for calibration: Kiton working cuff buttons (B, Gentleman's
+Gazette review), Isaia usually working in the 2015 brand guide but many RTW
+sleeves unfinished today (B, conflicting eras), Brioni mixed by era — older
+handmade-but-closed, newer working (B). Mainline Polo is faux as a rule
+with documented basted-sleeve exceptions (C).
+
+**App implementation (2026-12-15, migration 0020):** `working_cuffs`
+(1/0/NULL) filled by `detectWorkingCuffs` over listing text in maintenance
+and by the style photo check under the visible-open-vent rule above
+(true needs confidence ≥ 0.8; up to six photos, stored copies first).
+Search style `working_cuffs`, +0.03 ranking nudge when true, card badge
+and modal spec. A working cuff also means the sleeve cannot be shortened
+from the cuff — check sleeve length before buying, however good the coat.
+
+## 10. Key sources
 
 SEC/corporate: [S-1 1997](https://www.sec.gov/Archives/edgar/data/1037038/000095012397003036/0000950123-97-003036.txt) ·
 [10-K FY1998](https://www.sec.gov/Archives/edgar/data/1037038/000095012398006280/0000950123-98-006280.txt) ·

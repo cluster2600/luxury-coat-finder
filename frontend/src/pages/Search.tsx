@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { makerChoices } from '../../../src/tailors';
 import { useSearchParams } from 'react-router-dom';
 import {
   Loader2,
@@ -13,7 +14,7 @@ import { Button } from '../components/ui/Button';
 import { SearchFilters as SearchFiltersPanel } from '../components/search/SearchFilters';
 import { ProductGrid } from '../components/product/ProductCard';
 import { ProductDetailModal } from '../components/product/ProductDetailModal';
-import { DEFAULT_FILTERS, useSearch } from '../hooks/useSearch';
+import { DEFAULT_FILTERS, garmentDefaults, useSearch } from '../hooks/useSearch';
 import { api } from '../utils/api';
 import type { MaterialType, Product, SearchFilters, SortBy } from '../types';
 
@@ -26,11 +27,12 @@ function csv(value: string | null): string[] {
   return (value || '').split(',').map(v => v.trim()).filter(Boolean);
 }
 
-function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
+export function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
   const materials = csv(searchParams.get('materials')).filter((m): m is MaterialType =>
     MATERIAL_VALUES.includes(m as MaterialType)
   );
   // sizeEu=any / minLength=0 clear the default size/length constraints.
+  const defaults = garmentDefaults(['suit', 'any'].includes(searchParams.get('garment') || '') ? searchParams.get('garment')! : 'coat');
   const sizeParam = searchParams.get('sizeEu');
   const lengthParam = searchParams.get('minLength');
   const lengthValue = lengthParam === null ? NaN : Number(lengthParam);
@@ -38,16 +40,17 @@ function readFiltersFromUrl(searchParams: URLSearchParams): SearchFilters {
   return {
     ...DEFAULT_FILTERS,
     q: searchParams.get('q') || '',
-    materials: materials.length > 0 ? materials : DEFAULT_FILTERS.materials,
-    excludedColors: csv(searchParams.get('excludedColors')).length > 0
+    maker: searchParams.get('maker') || '',
+    materials: searchParams.has('materials') ? materials : defaults.materials,
+    excludedColors: searchParams.has('excludedColors')
       ? csv(searchParams.get('excludedColors'))
-      : DEFAULT_FILTERS.excludedColors,
+      : defaults.excludedColors,
     targetSizeEu: sizeParam === 'any' ? '' : (sizeParam || DEFAULT_FILTERS.targetSizeEu),
-    minLengthCm: Number.isFinite(lengthValue) ? lengthValue : DEFAULT_FILTERS.minLengthCm,
+    minLengthCm: Number.isFinite(lengthValue) ? lengthValue : defaults.minLengthCm,
     maxPriceCents: searchParams.get('maxPrice')
       ? Math.round(Number(searchParams.get('maxPrice')) * 100)
       : null,
-    preferredBrands: csv(searchParams.get('brands')),
+    preferredBrands: csv(searchParams.get('brands')).map(brand => brand.toLowerCase() === 'mani' ? 'MANI' : brand),
     preferredConditions: csv(searchParams.get('conditions')),
     shipsToCountry: searchParams.get('shipsTo') || null,
     platforms: csv(searchParams.get('platforms')),
@@ -70,6 +73,7 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: 'price_desc', label: 'Price: high to low' },
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
+  { value: 'bargain', label: 'Below comparable asking prices' },
   { value: 'discount', label: 'Biggest discount' },
   { value: 'length_desc', label: 'Longest first' },
   { value: 'material_score', label: 'Best material match' },
@@ -78,9 +82,7 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
 export const Search = () => {
   const [searchParams] = useSearchParams();
 
-  // Snapshot the URL once so later filter changes cannot re-trigger the effect
-  // that reads the URL (which previously caused a render loop).
-  const initialFilters = useMemo(() => readFiltersFromUrl(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const initialFilters = useMemo(() => readFiltersFromUrl(searchParams), [searchParams]);
 
   const {
     filters,
@@ -111,21 +113,12 @@ export const Search = () => {
   }, []);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
-  // Run the first search with the filters parsed from the URL.
+  // Router navigation, including back/forward and same-page links, restores
+  // all filters. Native replaceState from the filter panel does not navigate.
   useEffect(() => {
     search(initialFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // When the header search box changes ?q= while already on /search, run a new search.
-  const urlQuery = searchParams.get('q') || '';
-  const previousQuery = useRef(urlQuery);
-  useEffect(() => {
-    if (previousQuery.current !== urlQuery) {
-      previousQuery.current = urlQuery;
-      search({ q: urlQuery, page: 1 });
-    }
-  }, [urlQuery, search]);
+  }, [initialFilters]);
 
   const products = results?.products ?? [];
   const total = results?.total ?? 0;
@@ -156,6 +149,7 @@ export const Search = () => {
     (filters.materials?.length ?? 0) +
     (filters.excludedColors?.length ?? 0) +
     (filters.preferredBrands?.length ?? 0) +
+    (filters.maker ? 1 : 0) +
     (filters.preferredConditions?.length ?? 0) +
     (filters.platforms?.length ?? 0) +
     (filters.styles?.length ?? 0) +
@@ -169,10 +163,9 @@ export const Search = () => {
           <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-luxury-200 bg-white">
             <Filter className="h-7 w-7 text-luxury-500" />
           </div>
-          <h1 className="mb-4 font-serif text-4xl font-normal text-luxury-950">Search luxury coats</h1>
+          <h1 className="mb-4 font-serif text-4xl font-normal text-luxury-950">Search coats & suits</h1>
           <p className="mb-8 text-lg leading-relaxed text-luxury-600">
-            Find cashmere, alpaca, vicuña and camel hair coats in EU 52 and 120 cm+ length
-            across the world&apos;s best resale platforms.
+            Search by label, size and measurements. Switch to Suits to include wool and shorter jackets.
           </p>
           <Button size="lg" onClick={() => search(initialFilters)}>
             Start searching
@@ -194,9 +187,16 @@ export const Search = () => {
                 {isLoading && !results
                   ? 'Searching…'
                   : filters.q
-                    ? `“${filters.q}” · ${total} coat${total === 1 ? '' : 's'}`
-                    : `${total} coat${total === 1 ? '' : 's'} found`}
+                    ? `“${filters.q}” · ${total} item${total === 1 ? '' : 's'}`
+                    : `${total} item${total === 1 ? '' : 's'} found`}
               </h1>
+              {filters.maker && (
+                <button type="button" onClick={() => handleFiltersChange({ maker: '', page: 1 })}
+                  className="mt-1 flex items-center gap-1 text-sm text-luxury-700 underline underline-offset-4">
+                  Mentions: {makerChoices.find(m => m.id === filters.maker)?.name ?? filters.maker}
+                  <X className="h-4 w-4" aria-label="Clear maker" />
+                </button>
+              )}
               {hasActiveFilters && (
                 <p className="mt-1 text-sm text-luxury-500">
                   Page {currentPage} of {totalPages}
@@ -250,7 +250,7 @@ export const Search = () => {
                   onChange={e => search({ strict: e.target.checked, page: 1 })}
                   className="h-4 w-4 rounded border-luxury-300 text-luxury-800 focus:ring-luxury-500"
                 />
-                Only confirmed size &amp; length
+                {filters.minLengthCm ? 'Only confirmed size & length' : 'Only known sizes'}
               </label>
 
               {/* Mobile filters */}
@@ -340,10 +340,10 @@ export const Search = () => {
                 <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-luxury-100">
                   <Package className="h-8 w-8 text-luxury-400" />
                 </div>
-                <h3 className="mb-2 font-serif text-2xl font-normal text-luxury-900">No coats found</h3>
+                <h3 className="mb-2 font-serif text-2xl font-normal text-luxury-900">No matches found</h3>
                 <p className="mx-auto mb-6 max-w-md text-luxury-500">
                   {filters.strict
-                    ? 'Few listings state a verified size and length. Turn off "Only confirmed size & length" to see likely matches too.'
+                    ? 'Turn off the confirmed measurements filter to see listings with missing details.'
                     : 'Try broadening your material selection, raising your maximum price, or lowering the length requirement.'}
                 </p>
                 <Button variant="outline" onClick={handleClear}>

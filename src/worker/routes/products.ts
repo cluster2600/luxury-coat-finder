@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import type { Env, SearchFilters, ProductData } from '../types';
-import { buildSearchQuery, calculateScores, sortProducts } from '../utils/search';
+import { brandFilterValues, buildSearchQuery, calculateScores, searchOrder } from '../utils/search';
 import { formatProductResponse } from '../utils/format';
 import { semanticMatches, similarTo } from '../services/semantic';
 
@@ -41,6 +41,7 @@ const intWithDefault = (fallback: number, max?: number) =>
 
 const searchSchema = z.object({
   q: z.string().optional(),
+  maker: z.string().max(50).optional(),
   materials: csvArray(),
   excludedColors: csvArray(),
   targetSizeEu: z.string().optional(),
@@ -58,7 +59,7 @@ const searchSchema = z.object({
   sizeLength: z.enum(['L', 'R', 'S']).optional(),
   includeShort: z.preprocess(val => val === true || val === 'true' || val === '1', z.boolean()).optional(),
   styles: csvArray(),
-  sortBy: z.enum(['relevance', 'price_asc', 'price_desc', 'newest', 'oldest', 'discount', 'length_desc', 'material_score']).optional(),
+  sortBy: z.enum(['relevance', 'price_asc', 'price_desc', 'newest', 'oldest', 'discount', 'bargain', 'length_desc', 'material_score']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
   page: intWithDefault(1),
   limit: intWithDefault(24, 100),
@@ -72,7 +73,8 @@ export async function searchProducts(env: Env, filters: SearchFilters) {
   const page = filters.page || 1;
   const limit = filters.limit || 24;
   const startedAt = Date.now();
-  if (filters.q && filters.q.trim().length >= 3) {
+  if (env.LOCAL_MODE) filters.localFts = true;
+  if (!env.LOCAL_MODE && env.AI && env.VECTORIZE && filters.q && filters.q.trim().length >= 3) {
     // Meaning-based matches; a Vectorize/AI hiccup falls back to word search.
     filters.semanticIds = await semanticMatches(env, filters.q.trim()).catch(error => {
       console.warn('Semantic search unavailable, using word search only:', error);
@@ -80,17 +82,19 @@ export async function searchProducts(env: Env, filters: SearchFilters) {
     });
   }
   const { query, params } = buildSearchQuery(filters);
-  const { results } = await env.DB.prepare(query).bind(...params).all<ProductData>();
-
-  const scored = results.map(row => {
+  const order = searchOrder(filters);
+  const [count, { results }] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM (${query})`).bind(...params).first<{ n: number }>(),
+    env.DB.prepare(`${query} ORDER BY ${order.sql} LIMIT ? OFFSET ?`)
+      .bind(...params, ...order.params, limit, (page - 1) * limit).all<ProductData>(),
+  ]);
+  const total = count?.n ?? 0;
+  const products = results.map(row => {
     const product = formatProductResponse(row);
-    return { ...product, ...calculateScores(product, filters) };
+    const scores = calculateScores(product, filters);
+    return { ...product, ...scores, matchesCriteria: scores.totalScore > 0.5 };
   });
-  sortProducts(scored, filters.sortBy, filters.sortOrder);
 
-  const total = scored.length;
-  const products = scored.slice((page - 1) * limit, page * limit)
-    .map(product => ({ ...product, matchesCriteria: product.totalScore > 0.5 }));
   return {
     products,
     total,
@@ -101,8 +105,7 @@ export async function searchProducts(env: Env, filters: SearchFilters) {
   };
 }
 
-// Search products. Filtering happens in SQL; scoring, sorting and pagination
-// in JS over the whole filtered set, so order is correct across pages.
+// Filtering, ordering and pagination cover the full result set in SQL.
 productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
   const filters: SearchFilters = { ...(c.req.valid('query') as SearchFilters) };
 
@@ -126,12 +129,22 @@ productsRoute.get('/search', zValidator('query', searchSchema), async (c) => {
 
 // Facets for the filter UI. Declared before '/:id' so it is not caught by it.
 productsRoute.get('/facets', async (c) => {
-  const live = "is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')";
+  const live = "is_active = 1 AND is_sold = 0 AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1) AND (gender IS NULL OR gender <> 'women') AND (garment = 'suit' OR cut IS NULL OR cut <> 'short')";
   try {
     const [platforms, brands, materials, conditions, sizes] = await Promise.all([
       c.env.DB.prepare(`SELECT platform_id, COUNT(*) as count FROM products WHERE ${live} GROUP BY platform_id`)
         .all<{ platform_id: string; count: number }>(),
-      c.env.DB.prepare(`SELECT brand, COUNT(*) as count FROM products WHERE ${live} AND brand IS NOT NULL GROUP BY brand ORDER BY count DESC LIMIT 50`)
+      // Keep MANI selectable even when it falls outside the 50 most common brands.
+      c.env.DB.prepare(`
+        WITH counts AS (
+          SELECT brand, COUNT(*) AS count, LOWER(brand) IN (SELECT value FROM json_each(?)) AS is_mani
+          FROM products WHERE ${live} AND brand IS NOT NULL GROUP BY brand
+        ), popular AS (
+          SELECT brand, count FROM counts WHERE NOT is_mani ORDER BY count DESC LIMIT 50
+        )
+        SELECT 'MANI' AS brand, COALESCE(SUM(count), 0) AS count FROM counts WHERE is_mani
+        UNION ALL SELECT brand, count FROM popular
+      `).bind(JSON.stringify(brandFilterValues(['MANI'])))
         .all<{ brand: string; count: number }>(),
       c.env.DB.prepare(`
         SELECT
@@ -193,14 +206,14 @@ productsRoute.get('/:id/similar', async (c) => {
     const product = formatProductResponse(row);
 
     // Nearest listings by meaning (Vectorize), filtered like search results.
-    const nearest = await similarTo(c.env, id, 40).catch(() => []);
+    const nearest = c.env.LOCAL_MODE ? [] : await similarTo(c.env, id, 40).catch(() => []);
     if (nearest.length > 0) {
       const rows = await c.env.DB.prepare(`
         SELECT * FROM products
-        WHERE id IN (${nearest.map(() => '?').join(',')})
-          AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND (is_coat IS NULL OR is_coat = 1)
-          AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
-      `).bind(...nearest).all<ProductData>();
+        WHERE garment = ? AND id IN (${nearest.map(() => '?').join(',')})
+          AND is_active = 1 AND is_sold = 0 AND duplicate_of IS NULL AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1)
+          AND (gender IS NULL OR gender <> 'women') AND (garment = 'suit' OR cut IS NULL OR cut <> 'short')
+      `).bind(product.garment, ...nearest).all<ProductData>();
       const byId = new Map(rows.results.map(r => [(r as any).id as string, r]));
       const ordered = nearest.map(other => byId.get(other)).filter((r): r is ProductData => Boolean(r)).slice(0, limit);
       if (ordered.length > 0) return c.json({ data: ordered.map(formatProductResponse), error: null });
@@ -208,8 +221,8 @@ productsRoute.get('/:id/similar', async (c) => {
 
     const similar = await c.env.DB.prepare(`
       SELECT * FROM products
-      WHERE id != ? AND is_active = 1 AND is_sold = 0 AND (is_coat IS NULL OR is_coat = 1)
-        AND (gender IS NULL OR gender <> 'women') AND (cut IS NULL OR cut <> 'short')
+      WHERE id != ? AND garment = ? AND duplicate_of IS NULL AND is_active = 1 AND is_sold = 0 AND (garment = 'suit' OR is_coat IS NULL OR is_coat = 1)
+        AND (gender IS NULL OR gender <> 'women') AND (garment = 'suit' OR cut IS NULL OR cut <> 'short')
         AND (
           (? <> '' AND brand = ?)
           OR (material_cashmere_pct <> 0 AND ? <> 0)
@@ -222,7 +235,7 @@ productsRoute.get('/:id/similar', async (c) => {
       ORDER BY (brand = ?) DESC, last_seen_at DESC
       LIMIT ?
     `).bind(
-      id,
+      id, product.garment,
       product.brand || '', product.brand || '',
       product.materialCashmerePct, product.materialAlpacaPct, product.materialVicunaPct, product.materialCamelHairPct, product.materialMohairPct ?? 0,
       product.sizeEu || '', product.sizeEu || '',

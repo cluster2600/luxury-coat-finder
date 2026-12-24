@@ -56,7 +56,7 @@ const FEATURES = [
   {
     icon: ShieldCheck,
     title: 'Alerts, not browsing',
-    body: 'Get notified when a new match appears, a saved coat drops in price, or it sells.',
+    body: 'Get notified when a new match appears, a saved item drops in price, or it sells.',
   },
   {
     icon: Globe2,
@@ -104,7 +104,8 @@ export const Home = ({
 
         <nav className="hidden items-center gap-8 text-xs font-medium uppercase tracking-[0.18em] text-luxury-600 md:flex">
           <Link to="/search" className="transition-colors hover:text-luxury-950">Search</Link>
-          <Link to="/platforms" className="transition-colors hover:text-luxury-950">Platforms</Link>
+          <Link to="/shops" className="transition-colors hover:text-luxury-950">Shops</Link>
+          <Link to="/platforms" className="hidden transition-colors hover:text-luxury-950 lg:inline">Platforms</Link>
           <Link to="/guide" className="transition-colors hover:text-luxury-950">Guides</Link>
           <Link to="/about" className="transition-colors hover:text-luxury-950">About</Link>
         </nav>
@@ -180,6 +181,8 @@ export const Home = ({
 
               <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                 <span className="text-xs uppercase tracking-[0.2em] text-luxury-400">Popular</span>
+                <Link to="/search?garment=suit&q=armani&sizeEu=52" className="border-b border-luxury-400 pb-0.5 text-luxury-800">Armani suits</Link>
+                <Link to="/shops" className="border-b border-luxury-400 pb-0.5 text-luxury-800 md:hidden">Shop directory</Link>
                 {MATERIALS.map(material => (
                   <Link
                     key={material.name}

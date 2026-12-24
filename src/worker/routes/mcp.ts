@@ -4,6 +4,7 @@ import { requireOwner } from '../utils/auth';
 import { formatProductResponse } from '../utils/format';
 import { getPreferences, OWNER_ID } from '../services/preferences';
 import { enqueueEnrich } from '../services/scraper';
+import { recentAlerts } from '../services/alerts';
 import { platformStatus } from '../utils/governor-client';
 import { searchProducts } from './products';
 
@@ -40,6 +41,14 @@ function brief(product: Record<string, any>) {
     sizeEu: product.sizeEu ?? 'unknown',
     garment: product.garment ?? 'coat',
     sizeLength: product.sizeLength ?? null,
+    suitSet: product.suitSet,
+    closure: product.closure,
+    listingChecked: product.listingChecked,
+    seller: product.seller,
+    armaniDate: product.armaniDate,
+    comparableCents: product.comparableCents,
+    comparableCount: product.comparableCount,
+    reviewReason: product.reviewReason,
     lengthCm: product.lengthCm ?? 'unknown',
     materials: product.materialLabels,
     colour: product.colorPrimary,
@@ -52,7 +61,7 @@ function brief(product: Record<string, any>) {
 const TOOLS: ToolDefinition[] = [
   {
     name: 'search_coats',
-    description: 'Search current listings. Defaults to the owner\'s preferences (fibres, EU size, minimum length, not black, menswear, long cuts). Free text matches by meaning, in any language.',
+    description: 'Search current coats or suits. Suits use tailoring filters instead of coat fibres, colours and minimum coat length. Era leads are not verified dates.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -61,20 +70,25 @@ const TOOLS: ToolDefinition[] = [
         strict: { type: 'boolean', description: 'Only listings with confirmed size and length' },
         garment: { type: 'string', enum: ['coat', 'suit', 'any'], description: 'Garment category (default coat)' },
         sizeLength: { type: 'string', enum: ['L', 'R', 'S'], description: 'Tailoring length suffix, e.g. L for 52L/42L' },
+        styles: { type: 'array', items: { type: 'string' }, description: 'Filters: complete_set, double_breasted, measured_52, inventory, armani_era, armani_90s, hidden_gem, review' },
+        sortBy: { type: 'string', enum: ['relevance', 'bargain', 'price_asc', 'price_desc', 'newest'] },
         usePreferences: { type: 'boolean', description: 'Apply saved preferences (default true)' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 10' },
       },
     },
     run: async (env, args) => {
       const prefs = args.usePreferences === false ? null : await getPreferences(env);
+      const coat = args.garment !== 'suit' && args.garment !== 'any';
       const filters: SearchFilters = {
         q: typeof args.query === 'string' ? args.query : undefined,
-        materials: prefs?.targetMaterials,
-        excludedColors: prefs?.excludedColors,
+        materials: coat ? prefs?.targetMaterials : undefined,
+        excludedColors: coat ? prefs?.excludedColors : undefined,
         targetSizeEu: prefs?.targetSizeEu,
-        minLengthCm: prefs?.minLengthCm,
+        minLengthCm: coat ? prefs?.minLengthCm : undefined,
         maxPriceCents: typeof args.maxPriceChf === 'number' ? Math.round(args.maxPriceChf * 100) : prefs?.maxPriceCents ?? undefined,
         strict: Boolean(args.strict),
+        styles: Array.isArray(args.styles) ? args.styles.filter(style => typeof style === 'string') : undefined,
+        sortBy: typeof args.sortBy === 'string' ? args.sortBy : undefined,
         garment: (args.garment === 'suit' || args.garment === 'any' ? args.garment : undefined) as 'suit' | 'any' | undefined,
         sizeLength: (args.sizeLength === 'L' || args.sizeLength === 'R' || args.sizeLength === 'S' ? args.sizeLength : undefined) as 'L' | 'R' | 'S' | undefined,
         limit: Math.min(Math.max(Number(args.limit) || 10, 1), 50),
@@ -124,12 +138,12 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: 'list_alerts',
-    description: 'Recent alerts: new matches, price drops on saved coats, saved coats sold.',
+    description: 'Recent alerts: check current_match for matches, price drops and sales on saved items.',
     inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } } },
     run: async (env, args) => {
-      const rows = await env.DB.prepare('SELECT kind, product_id, message, created_at, read_at FROM alerts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
-        .bind(OWNER_ID, Math.min(Math.max(Number(args.limit) || 20, 1), 100)).all();
-      return rows.results;
+      const rows = await recentAlerts(env, Math.min(Math.max(Number(args.limit) || 20, 1), 100));
+      return rows.map(row => ({ kind: row.kind, product_id: row.productId, message: row.message,
+        current_match: row.currentMatch, created_at: row.createdAt, read_at: row.readAt }));
     },
   },
   {

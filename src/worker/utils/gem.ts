@@ -88,8 +88,9 @@ export const HIDDEN_GEM_MIN = 50;
 export interface HiddenGemInput {
   /** Brand as the seller/platform stated it (before label correction). */
   sellerBrand: string | null;
-  /** Brand read on the sewn label, falling back to the seller brand. */
+  /** Brand transcribed from a photographed label only. */
   trueBrand: string | null;
+  hiddenFibre?: boolean;
   /** Material percentages by key (vicuna, cashmere, …); >0 present, -1 mentioned. */
   materials: Record<string, number>;
   sizeEu?: string | null;
@@ -99,6 +100,7 @@ export function scoreHiddenGem(input: HiddenGemInput): { score: number; reasons:
   const reasons: string[] = [];
   let score = 0;
 
+  if (!input.trueBrand && !input.hiddenFibre) return { score: 0, reasons };
   const tier = brandTierPoints(input.trueBrand);
   score += tier.points;
   if (tier.label) reasons.push(tier.label);
@@ -127,5 +129,10 @@ export function scoreHiddenGem(input: HiddenGemInput): { score: number; reasons:
 
   if (input.sizeEu) score += 5;
 
-  return { score: Math.min(score, 100), reasons };
+  const discrepancy = input.hiddenFibre || (tier.points >= 15 && (sellerGeneric || sellerFamily !== trueFamily));
+  if (input.hiddenFibre) {
+    score = Math.max(score, HIDDEN_GEM_MIN);
+    reasons.push('photographed fibre missing from the listing');
+  }
+  return { score: Math.min(score, discrepancy ? 100 : HIDDEN_GEM_MIN - 1), reasons };
 }

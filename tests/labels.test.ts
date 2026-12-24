@@ -34,17 +34,48 @@ describe('sizeFromLabel', () => {
 });
 
 describe('parseLabelAnswer', () => {
+  it('uses the Italian production size and flags conflicting tickets from the same batch', () => {
+    const ticket = { photo: 1, kind: 'care', text: 'Taglia 42 Tg prod 52 Statura Lun.' };
+    const read = (...labels: object[]) => parseLabelAnswer({ labels: [ticket, ...labels] }, [1, 2, 3]);
+    expect(read()?.size_text).toBe('IT 52L');
+    expect(read({ photo: 2, kind: 'size', text: 'IT 52' })?.conflict).toBeFalsy();
+    expect(read({ photo: 2, kind: 'size', text: '42R' })?.conflict).toBe(true);
+    for (const [kind, a, b] of [['brand', 'Kiton', 'Giorgio Armani'], ['composition', '100% wool', '100% cashmere']]) {
+      expect(read({ photo: 2, kind, text: a }, { photo: 3, kind, text: b })?.conflict).toBe(true);
+    }
+  });
+
+  it('rejects summary-only guesses and does not borrow a reading from a different photo', () => {
+    const answer = parseLabelAnswer({
+      labels: [{ photo: 1, kind: 'size', text: 'IT 52' }, { photo: 2, kind: 'brand', text: 'Kiton' }],
+      size_text: 'IT 52L', brand_text: 'Kiton', composition_text: '100% cashmere', line_text: 'Borgonuovo 21',
+    }, [1]);
+    expect(answer).toMatchObject({ photos: [1], size_text: 'IT 52', brand_text: null,
+      composition_text: null, line_text: null });
+    expect(parseLabelAnswer({ labels: [{ photo: 1, kind: 'size', text: '' }], size_text: '42L' }, [1]))
+      .toMatchObject({ photos: [], size_text: null });
+  });
+
+  it('does not interpret the lining as hidden shell cashmere', () => {
+    const read = (text: string) => parseLabelAnswer({ labels: [{ photo: 2, kind: 'composition', text }],
+      composition_text: '100% cashmere' }, [2]);
+    expect(read('Shell: 100% wool. Lining: 100% cashmere')?.composition_text).not.toContain('cashmere');
+    expect(read('Lining: 100% cashmere')?.composition_text).toBeNull();
+  });
+
   it('extracts JSON and keeps only photos that were sent', () => {
     const raw = 'Here: {"labels":[{"photo":7,"kind":"composition","text":"90% WO 10% CA"},{"photo":99,"kind":"size","text":"52"}],"composition_text":"90% wool 10% cashmere","size_text":"null","brand_text":"Kiton","line_text":"PURPLE LABEL","origin_text":"Made in Italy","model_text":"Custom Slim Fit"}';
     expect(parseLabelAnswer(raw, [5, 6, 7, 8])).toEqual({
-      composition_text: '90% wool 10% cashmere',
+      // Preserve the actual lettering, not speculative fibre expansions.
+      composition_text: '90% WO 10% CA',
       size_text: null,
-      brand_text: 'Kiton',
-      line_text: 'PURPLE LABEL',
-      origin_text: 'Made in Italy',
-      model_text: 'Custom Slim Fit',
+      brand_text: null,
+      line_text: null,
+      origin_text: null,
+      model_text: null,
       text: '90% WO 10% CA',
       photos: [7],
+      readings: [{ photo: 7, text: '90% WO 10% CA' }],
     });
   });
 });
@@ -83,6 +114,8 @@ describe('countryFromLabel', () => {
   it('reads the printed origin line', () => {
     expect(countryFromLabel('Made in Italy')).toEqual({ country: 'Italy', ofUsaFabric: false, raw: 'Made in Italy' });
     expect(countryFromLabel('MADE IN U.S.A.')).toMatchObject({ country: 'USA' });
+    expect(countryFromLabel('Made in Italy. TAGLIA 42')).toMatchObject({ country: 'Italy' });
+    expect(countryFromLabel('Made in Italy Taglia 42')).toMatchObject({ country: 'Italy' });
     expect(countryFromLabel('Made in China')).toMatchObject({ country: 'China' });
     expect(countryFromLabel('RN 41381 CA 56658 Made in Vietnam')).toMatchObject({ country: 'Vietnam' });
   });
@@ -201,7 +234,8 @@ describe('applyLabelCheck', () => {
     (env as any).AI.run = vi.fn(async () => ({
       response: {
         labels: [
-          { photo: 1, kind: 'brand', text: 'PURPLE LABEL' },
+          { photo: 1, kind: 'brand', text: 'RALPH LAUREN PURPLE LABEL' },
+          { photo: 1, kind: 'other', text: 'CUSTOM SLIM FIT' },
           { photo: 1, kind: 'care', text: 'Made in Italy' },
         ],
         composition_text: null,
@@ -232,6 +266,7 @@ describe('applyLabelCheck', () => {
     expect(corrections).toEqual(expect.arrayContaining([
       expect.objectContaining({ field: 'size_eu', to: '52' }),
     ]));
+    expect(corrections).not.toContainEqual(expect.objectContaining({ field: 'brand' }));
     expect(runs).toHaveLength(1);
     expect(runs[0]).toContain('label_checked_at');
   });

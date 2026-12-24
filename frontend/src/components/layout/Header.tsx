@@ -60,9 +60,9 @@ export const Header = ({
                 type="search"
                 value={searchValue}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search cashmere, alpaca, vicuña, camel hair coats..."
+                placeholder="Search coats and suits by brand or material…"
                 className="w-full pl-12 pr-4 py-2.5 bg-luxury-50 border border-luxury-200 rounded-full text-luxury-900 placeholder-luxury-400 focus:outline-none focus:ring-2 focus:ring-luxury-500 focus:border-transparent transition-all"
-                aria-label="Search for luxury coats"
+                aria-label="Search for coats and suits"
               />
             </form>
           </div>
@@ -78,6 +78,10 @@ export const Header = ({
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-2 lg:gap-4">
+            <Link to="/shops" className="px-1 py-2 text-sm font-medium text-luxury-700 hover:text-luxury-950">
+              Shops
+            </Link>
+
             {/* Saved Items */}
             <Link 
               to="/saved" 
@@ -130,9 +134,9 @@ export const Header = ({
               type="search"
               value={searchValue}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search coats..."
+              placeholder="Search coats and suits…"
               className="w-full pl-12 pr-4 py-3 bg-luxury-50 border border-luxury-200 rounded-xl text-luxury-900 placeholder-luxury-400 focus:outline-none focus:ring-2 focus:ring-luxury-500 focus:border-transparent"
-              aria-label="Search for luxury coats"
+              aria-label="Search for coats and suits"
             />
           </form>
         </div>
@@ -146,10 +150,10 @@ export const Header = ({
           )}
         >
           <div className="px-4 pb-4 space-y-2 border-t border-luxury-200">
-            <Link to="/search" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors">Search Coats</Link>
+            <Link to="/search" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors">Search coats &amp; suits</Link>
             <Link to="/saved" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors flex items-center gap-3">
               <Heart className="w-5 h-5" />
-              Saved Coats {savedCount > 0 && `(${savedCount})`}
+              Saved items {savedCount > 0 && `(${savedCount})`}
             </Link>
             <Link to="/alerts" className="block px-4 py-3 text-luxury-700 hover:bg-luxury-50 rounded-lg transition-colors flex items-center gap-3">
               <Bell className="w-5 h-5" />

@@ -6,6 +6,7 @@ import { secureHeaders } from 'hono/secure-headers';
 
 import { productsRoute } from './routes/products';
 import { platformsRoute } from './routes/platforms';
+import { shopsRoute } from './routes/shops';
 import { scrapeRoute } from './routes/scrape';
 import { meRoute } from './routes/me';
 import { statsRoute } from './routes/stats';
@@ -36,6 +37,7 @@ app.route('/api/health', healthRoute);
 app.use('/api/*', rateLimit);
 app.route('/api/products', productsRoute);
 app.route('/api/platforms', platformsRoute);
+app.route('/api/shops', shopsRoute);
 app.route('/api/scrape', scrapeRoute);
 app.route('/api/me', meRoute);
 app.route('/api/stats', statsRoute);
